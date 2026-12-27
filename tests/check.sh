@@ -30,7 +30,7 @@ if [[ -f reopened ]]; then
     touch normal
     exit 0
 fi
-[[ -z "${RGSP_ADAPTIVE-}" && "$MKW_DRAW_RATE" == 0 && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+[[ "$RGSP_ADAPTIVE" == 1 && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
 if [[ ! -f launched ]]; then
     touch launched
     exit 42

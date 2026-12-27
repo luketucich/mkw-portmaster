@@ -4,9 +4,12 @@
 #include "ui_draw.hpp"
 
 namespace rgsp {
-inline void now_playing(SDL_Window* window, gcrt::ui::Canvas& canvas) {
+inline void now_playing(SDL_Window* window) {
     using namespace gcrt::ui;
+    // A dedicated buffer keeps an FPS update from invalidating the track strip.
+    static Canvas canvas;
     static std::string title;
+    static bool dirty = true;
     static unsigned check = 0, changed = 0, notice = 0, seen = 0;
     static bool playing = false, paused = false;
     const unsigned now = SDL_GetTicks();
@@ -21,7 +24,7 @@ inline void now_playing(SDL_Window* window, gcrt::ui::Canvas& canvas) {
             std::ifstream file("/tmp/rgsp-connect/now");
             std::getline(file,next);
         }
-        if (title != next) { title = next; changed = now; }
+        if (title != next) { title = next; changed = now; dirty = true; }
     }
     if (seen != toggles.load()) { seen = toggles.load(); notice = now; }
     const bool flash = notice && now-notice < 1800;
@@ -30,8 +33,21 @@ inline void now_playing(SDL_Window* window, gcrt::ui::Canvas& canvas) {
     SDL_GL_GetDrawableSize(window,&w,&h);
     if (w < 240 || h < 160 || !canvas.ensure([](const char*){})) return;
     const int s = (w >= 620 && h >= 400) ? 2 : 1;
-    const auto label = flash ? std::string(quiet.load() ? "KART MUSIC OFF" : "KART MUSIC ON")
-                             : marquee(title,now-changed,std::min(24,w/(s*13)));
+    const unsigned limit = std::min(24,w/(s*13));
+    const unsigned offset = !flash && title.size() > limit ? (now-changed)/340 : 0;
+    const unsigned phase = paused ? 5u : (now/135)%5;
+    const unsigned mode = flash ? (quiet.load() ? 1u : 2u) : 0u;
+    static unsigned prev_offset = 0, prev_phase = 0, prev_mode = 0;
+    static int prev_w = 0, prev_h = 0;
+    if (!dirty && prev_w == w && prev_h == h && prev_offset == offset &&
+        prev_phase == phase && prev_mode == mode) {
+        canvas.replay(w,h);
+        return;
+    }
+    dirty = false;
+    prev_w = w; prev_h = h; prev_offset = offset; prev_phase = phase; prev_mode = mode;
+    const auto label = flash ? std::string(mode == 1 ? "KART MUSIC OFF" : "KART MUSIC ON")
+                             : marquee(title,now-changed,limit);
     const float width = float((label.size()*6+19)*s);
     const float x = (float(w)-width)/2, y = 4*s;
     static std::vector<Vertex> v;

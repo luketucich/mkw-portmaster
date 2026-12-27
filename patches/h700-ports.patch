@@ -93,8 +93,8 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 +    const ui::Color tc = rate >= 480 ? ui::Color{0.38f, 0.96f, 0.52f, 1.0f}
 +                       : rate >= 250 ? ui::Color{0.98f, 0.82f, 0.30f, 1.0f}
 +                                     : ui::Color{1.0f, 0.42f, 0.38f, 1.0f};
-+    std::vector<ui::Vertex> verts;
-+    verts.reserve(1024);
++    static std::vector<ui::Vertex> verts;
++    verts.clear();
 +    ui::push_quad(verts, bx, by, bw, bh, {0.04f, 0.06f, 0.10f, 0.78f});
 +    ui::push_border(verts, bx, by, bw, bh, float(scale) * 0.6f, {0.32f, 0.50f, 0.74f, 0.85f});
 +    ui::push_text(verts, bx + pad, by + pad, scale, label, tc);
@@ -500,7 +500,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 +        }
 +        static ui::Canvas fps_canvas;
 +        draw_fps_overlay(display.window, fps_canvas);
-+        rgsp::now_playing(display.window, fps_canvas);
++        rgsp::now_playing(display.window);
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
@@ -541,10 +541,50 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
              if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
                             60.0 / std::max(1u, slowest), late, paced);
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
-index 8b1d225..f1c60b8 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx.cpp
-@@ -254,15 +254,18 @@ struct Pipe final : GatherPipe {
+@@ -74,6 +74,10 @@
+     std::mutex mutex;
+     std::condition_variable work, progress;
+     std::deque<Item> items;
++    // Hand consumed batches back to the producer under the existing queue lock.
++    // Bound retained memory and never recycle the bytes of an in-flight feed.
++    std::vector<std::uint8_t> spare[8];
++    std::size_t available = 0;
+     std::size_t queued = 0;
+     bool busy = false;
+     std::thread thread;
+@@ -99,6 +103,11 @@
+                 {
+                     std::lock_guard<std::mutex> lock(mutex);
+                     queued -= item.bytes.size();
++                    if (!item.bytes.empty() && available < sizeof spare / sizeof spare[0] &&
++                        item.bytes.capacity() <= 2 * (kFeedThreshold + GC_GATHER_BATCH)) {
++                        item.bytes.clear();
++                        spare[available++].swap(item.bytes);
++                    }
+                     busy = false;
+                 }
+                 progress.notify_all();
+@@ -106,12 +115,15 @@
+         });
+         thread.detach();
+     }
+-    void post(Item item) {
++    void post(Item item, std::vector<std::uint8_t>* refill = nullptr) {
+         std::unique_lock<std::mutex> lock(mutex);
+         progress.wait(lock, [this] { return queued < kQueueLimit; });
+         queued += item.bytes.size();
++        const bool wake = items.empty();
+         items.push_back(std::move(item));
+-        work.notify_one();
++        if (refill && available) refill->swap(spare[--available]);
++        lock.unlock();
++        if (wake) work.notify_one();
+     }
+     void drain() {
+         std::unique_lock<std::mutex> lock(mutex);
+@@ -254,17 +266,26 @@
      void set_cpu_fifo(std::uint32_t b, std::uint32_t e, std::uint32_t w) override {
          if (verbosity > 3 && b != base) log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
          if (tracing) trace('F', b, e, w, nullptr);
@@ -563,9 +603,18 @@ index 8b1d225..f1c60b8 100644
          const bool linked = cp.linked();
 +        const std::uint32_t wrap_bit = wii() ? 0x20000000u : 0x04000000u;
          if (observer) observer(bytes, 32 * count, linked);
-         for (std::size_t k = 0; k < count; ++k) {
+-        for (std::size_t k = 0; k < count; ++k) {
++        // The common case stays in a single mapped FIFO span. Leave the last
++        // burst, wrapping, tracing and unmapped writes on the original path.
++        if (!tracing && count && wptr >= 0x3100 && wptr < end &&
++            count <= (end - wptr) / 32 && phys_ok(wptr, 32 * count)) {
++            std::memcpy(phys(wptr), bytes, 32 * count);
++            wptr += 32 * count;
++        } else for (std::size_t k = 0; k < count; ++k) {
              const std::uint8_t* b = bytes + 32 * k;
-@@ -276,7 +279,7 @@ struct Pipe final : GatherPipe {
+             if (wptr < 0x3100) {
+                 static int reported = 0;
+@@ -276,7 +297,7 @@
              // The end register holds the address of the FIFO's last burst.
              if (end && wptr > end) {
                  wptr = base;
@@ -574,6 +623,27 @@ index 8b1d225..f1c60b8 100644
              }
          }
          set_cpu_fifo_write(wptr | wrap);
+@@ -284,9 +305,7 @@
+             cp.set_pair(0x34, wptr);
+             cp.set_pair(0x38, wptr);
+             cp.set_pair(0x30, 0);
+-            const std::size_t n = pending.size();
+-            pending.resize(n + 32 * count);
+-            std::memcpy(pending.data() + n, bytes, 32 * count);
++            if (count) pending.insert(pending.end(), bytes, bytes + 32 * count);
+             pending_end = wptr;
+             static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
+             if (pending.size() >= threshold) gx_flush();
+@@ -372,8 +391,8 @@
+         item.bytes.swap(pending);
+         item.fifo_end = pending_end;
+         item.epoch = gp_epoch.load(std::memory_order_relaxed);
++        worker->post(std::move(item), &pending);
+         pending.reserve(kFeedThreshold + GC_GATHER_BATCH);
+-        worker->post(std::move(item));
+     } else if (backend) {
+         std::vector<std::uint8_t> bytes;
+         bytes.swap(pending);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 index 94daa7b..143e044 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp

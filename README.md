@@ -10,7 +10,7 @@ Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw
 2. Put one US Mario Kart Wii disc dump (RMCE01, RVZ with Zstandard compression) into `Roms/ports/mkw/baserom/`. The launcher checks the region. First boot compiles the game on the handheld. Leave the lid open.
 3. Open **Ports → Mario Kart Wii**. The game uses its own save system. Wait for any save to finish before exiting. Back up `mkw/saves` before an upgrade. Do not assume closing the lid creates a save state.
 
-The optional four-game shelf offers a single-launch frame-rate test. On Kart, press **X → A**. This temporarily suspends adaptive drawing. A marker in `/tmp/rgsp-60-once` requests the automatic 60 FPS target and live counter. The launcher consumes the marker, leaving your usual cap untouched. Judge it during a race.
+The optional four-game shelf offers a single-launch frame-rate test. On Kart, press **X → A**. This measures the same drawing policy used for normal play. A marker in `/tmp/rgsp-60-once` requests the live counter. The launcher consumes the marker, leaving your usual cap untouched. Judge it during a race.
 
 | Input | Default action |
 | --- | --- |
@@ -31,7 +31,7 @@ When a phone audio receiver provides the private local transport socket, the exi
 
 ## Tune and verify
 
-The default uses a 320×240 internal target and a 4:3 picture. Adaptive drawing targets 60 Hz and skips alternate draws during sustained slowdowns. The simulation still runs on its original clock. This does not guarantee real-time game speed. Hold L1 at launch, open Settings and select **Render Quality → 1x** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
+The default uses a 320×240 internal target and a 4:3 picture. Adaptive drawing targets 60 Hz and preserves sustained slower cadences. After a stall it can coalesce a catch-up update arriving in under 10 ms. The simulation still runs on its original clock. This does not guarantee real-time game speed. Hold L1 at launch, open Settings and select **Render Quality → 1x** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
 
 The build also produces a separate ARM64 nsmbw executable using the unmodified H700 sources and BaseOS-compatible toolchain. It requires a US revision 2 disc and its own launcher.
 

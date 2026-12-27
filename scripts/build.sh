@@ -130,3 +130,8 @@ PY
 
 echo "Built $OUT"
 sha256sum "$OUT" "$STAGE/mkw/mkw"
+
+# Same SDL ABI as the game, without the guest or GL context.
+aarch64-linux-gnu-g++ -std=c++17 -O2 -mcpu=cortex-a53 -s "$ROOT/rgsp/mixer.cpp" \
+  -I"$SYSROOT/usr/include/SDL2" -I"$SYSROOT/usr/include/aarch64-linux-gnu" \
+  "$SYSROOT/usr/lib/aarch64-linux-gnu/libSDL2.so" -o "$DIST/rgsp-mixer"

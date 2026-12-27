@@ -58,6 +58,12 @@ jobs:
             grep -q '^usage: .* DISC SAVES SHADER_CACHE' work/usage
           done
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rgsp-mixer
+          path: dist/rgsp-mixer
+          if-no-files-found: error
+
       - name: Upload the independent H700 platformer build
         uses: actions/upload-artifact@v4
         with:

@@ -8,6 +8,8 @@ trap 'rm -rf "$tmp"' EXIT
 c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -I"$engine/starlet/include" \
     tests/pad.cpp "$ui"/{controls_cfg,launcher_cfg}.cpp "$engine/starlet/src/host/pad.cpp" -o "$tmp/pad"
 "$tmp/pad" "$tmp/launcher.cfg"
+c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -Ioverlay/engine/starlet/include -I"$engine/starlet/include" tests/mix.cpp -o "$tmp/mix"
+"$tmp/mix"
 cp -R rgsp "$tmp/RG SP"
 cd "$tmp/RG SP"
 mkdir -p mkw/baserom

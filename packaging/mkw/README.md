@@ -1,0 +1,85 @@
+# Mario Kart Wii (USA `RMCE01`) — Experimental PortMaster Build (MiniLoong Pocket 1 / dArkOS)
+
+This is an **experimental**, community-built native AArch64 PortMaster package targeting the **MiniLoong Pocket 1** (Rockchip RK3566, Cortex-A55, Mali-G52, 1 GB RAM) running **dArkOS**.
+
+It combines:
+- **`gekko-recomp`** (from `Producdevity` / `kirklandsig/h700-ports`): translates your disc's PowerPC `main.dol` and `StaticR.rel` straight to AArch64 machine code on first launch (no emulator/JIT at runtime, no 20 GB PC build).
+- **`Starlet`** (OpenGL ES 3.1 + `starlet::ios` + `starlet::dsp` `ax_wii`): lightweight Mali-friendly graphics/audio/IOS layer designed for ~1 GB RAM handhelds. Its default `setting.txt` is already `AREA=USA / VIDEO=NTSC`, matching `RMCE01`.
+- **`WiiCompiled` (`patchzyy/Wiicompiled`) reference integration**: offline IOS device behavior (`/dev/sha`, `/dev/net/kd/time`, `/dev/net/kd/request`, `/dev/net/ncd/manage`) and `RMCE01` layout metadata.
+
+**No copyrighted Nintendo code, game assets, or disc images are included.** Online play (Nintendo WFC / Retro WFC) is **not** implemented; `/dev/net/ncd/manage` reports offline/disconnected.
+
+---
+
+## Status / Honest Expectations (including Retro Rewind)
+
+This build was **cross-compiled without a physical MiniLoong Pocket 1 or disc image**, so it is an **early test build**:
+- It currently targets **vanilla USA `RMCE01` offline**. **Retro Rewind** needs extra support for `Code.pul` (Kamek/Pulsar runtime code) + Riivolution overlays — and if you test an image patched with `Retro-Rewind-Team/iso-patcher` (`create-rr-usa.sh`), it may stop at an untranslated `Code.pul` address in `log.txt`.
+- First launch takes ~30–120 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/`.
+- Performance on RK3566 (4× Cortex-A55 @ 1.8 GHz, Mali-G52, 1 GB RAM) is **unmeasured** — try `MKW_DRAW_RATE=30` in `mkw.env` if frame pacing is uneven.
+- If you previously launched the earlier PAL zip, delete `ports/mkw/saves/` before booting `RMCE01` so Starlet creates a fresh USA/NTSC `setting.txt`.
+
+---
+
+## Install on dArkOS
+
+1. Copy **both** `Mario Kart Wii.sh` and the `mkw/` folder into your PortMaster ports directory:
+   - Single SD card: `/roms/ports/`
+   - Second SD card (if used): `/roms2/ports/`
+2. Convert your legally dumped **USA (`RMCE01`, NTSC-U) Mario Kart Wii `.iso`** to **`.rvz` with Zstandard compression**:
+   - In [Dolphin](https://dolphin-emu.org/): right-click the game → **Convert File** → Format: **RVZ**, Compression: **Zstandard**.
+   - *(Plain `.iso`, `.wbfs`, `.gcz`, `.ciso`, and `.nkit` images are NOT supported by `starlet::disc`.)*
+3. Copy the `.rvz` file into `ports/mkw/baserom/` as **`disc.rvz`** (any `.rvz`/`.wia` filename in `ports/mkw/baserom/` works).
+4. Refresh the Ports list in EmulationStation and launch **Mario Kart Wii**.
+
+Saves live in `ports/mkw/saves/nand/`. Translated code and shader caches live in `ports/mkw/cache/`.
+
+---
+
+## Controls (MiniLoong Pocket 1 / GameCube layout)
+
+| MiniLoong Button | GameCube / Mario Kart Wii Action |
+| --- | --- |
+| Analog stick | Steer |
+| D-pad | Wheelie (Up) / Trick |
+| **A** (east) | Accelerate |
+| **B** (south) | Brake / Reverse |
+| **R2** | Hop / Drift |
+| **L1** or **L2** | Use / Hold Item |
+| **R1** (GC Z) | Look Back |
+| **X** / **Y** | Alternate / Menu buttons |
+| **Start** | Pause |
+| **Select + Start** (or **Menu + Start**) | Quit cleanly and save |
+
+### Built-in Handheld Launcher
+On launch, a fullscreen menu opens before the game boots:
+- **Play Mario Kart Wii** (`RMCE01`) — start the game immediately.
+- **Retro Rewind** — placeholder (`COMING SOON`; not implemented yet).
+- **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` (`R1=Drift`, `Y=Trick`) presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
+- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
+- **Input Test** — live readout of every button, trigger, and stick axis (hold **B** or **Start** for 0.6 s to return).
+
+### Remapping Controls
+- **From Launcher:** Open **Controls & Remap** before starting the game.
+- **On-device (in-game):** Hold **Select + L1 + R1** for ~0.8 seconds to open the built-in remap overlay (or pass `--remap` to `mkw` to open it on launch). Use **D-pad Up/Down** to pick a row, **A (east)** to bind a button (3 s timeout cancels), **Y (west)** to clear a row to `NONE`, **Start** to save immediately to `controls.cfg`, or **B (south)** to cancel.
+- **Text file:** Edit `ports/mkw/controls.cfg` directly (supports multiple comma-separated bindings per button, `none`, `dpad_as_stick = auto|on|off`, `stick_deadzone`, `trigger_threshold`, and `l_analog`/`r_analog`).
+- `Select + Start` (or `Menu + Start`) quits cleanly.
+
+---
+
+## Troubleshooting
+
+1. Open `ports/mkw/log.txt` after launching.
+2. Common tuning flags live in `ports/mkw/mkw.env` (uncomment the lines you want):
+   - `export MKW_DRAW_RATE=30` — cap rendered frames to 30 fps while keeping full-rate simulation.
+   - `export MKW_EFB_HEIGHT=456` — switch EFB height from 480 to 456.
+   - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
+   - `export GCRT_IOS_TRACE=1` — log every Wii IOS call (essential for debugging boot hangs!).
+   - `export GCBE_IO_LOG=1` — log hardware register accesses.
+3. Deleting `ports/mkw/cache/` forces a clean retranslation and shader rebuild.
+
+---
+
+## Credits & License
+
+Licensed under **GPL-3.0** (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).

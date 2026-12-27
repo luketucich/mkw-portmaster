@@ -1,0 +1,31 @@
+{
+  "version": 4,
+  "name": "mkw.zip",
+  "items": [
+    "Mario Kart Wii.sh",
+    "mkw"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "Mario Kart Wii (RMCE01 Experimental)",
+    "porter": "community-prototype",
+    "desc": "Experimental native AArch64 PortMaster build of Mario Kart Wii USA/NTSC-U (RMCE01) using gekko-recomp + Starlet (OpenGL ES 3.1) with offline IOS services cross-referenced from WiiCompiled. Bring your own legally dumped USA RMCE01 disc image converted to Zstandard .rvz.",
+    "desc_md": null,
+    "inst": "Convert your legally dumped USA (RMCE01) Mario Kart Wii ISO to RVZ (Zstandard compression) using Dolphin and place it in ports/mkw/baserom/ as disc.rvz. See ports/mkw/README.md for controls, tuning, Retro Rewind status, and log instructions.",
+    "inst_md": null,
+    "genres": [
+      "racing"
+    ],
+    "image": null,
+    "rtr": false,
+    "exp": true,
+    "runtime": [],
+    "store": [],
+    "availability": "free",
+    "reqs": [],
+    "arch": [
+      "aarch64"
+    ],
+    "min_glibc": ""
+  }
+}

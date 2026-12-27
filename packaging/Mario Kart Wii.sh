@@ -1,0 +1,163 @@
+#!/bin/bash
+# PORTMASTER: mkw.zip, Mario Kart Wii.sh
+
+XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+
+if [ -d "/opt/system/Tools/PortMaster/" ]; then
+  controlfolder="/opt/system/Tools/PortMaster"
+elif [ -d "/opt/tools/PortMaster/" ]; then
+  controlfolder="/opt/tools/PortMaster"
+elif [ -d "$XDG_DATA_HOME/PortMaster/" ]; then
+  controlfolder="$XDG_DATA_HOME/PortMaster"
+else
+  controlfolder="/roms/ports/PortMaster"
+fi
+
+if [ -f "$controlfolder/control.txt" ]; then
+  # shellcheck disable=SC1090
+  source "$controlfolder/control.txt"
+  [ -f "${controlfolder}/mod_${CFW_NAME}.txt" ] && source "${controlfolder}/mod_${CFW_NAME}.txt"
+  if command -v get_controls >/dev/null 2>&1; then
+    get_controls
+  fi
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -n "${directory:-}" ] && [ -d "/$directory/ports/mkw" ]; then
+  GAMEDIR="/$directory/ports/mkw"
+elif [ -d "$SCRIPT_DIR/mkw" ]; then
+  GAMEDIR="$SCRIPT_DIR/mkw"
+else
+  echo "Mario Kart Wii: port directory 'mkw' not found next to launcher." >&2
+  exit 1
+fi
+
+cd "$GAMEDIR" || exit 1
+mkdir -p "$GAMEDIR/baserom" "$GAMEDIR/saves" "$GAMEDIR/cache"
+
+# Optional user overrides (MKW_DRAW_RATE, MKW_EFB_HEIGHT, GCRT_IOS_TRACE, etc.).
+if [ -f "$GAMEDIR/mkw.env" ]; then
+  # shellcheck disable=SC1090
+  source "$GAMEDIR/mkw.env"
+fi
+
+LOG="$GAMEDIR/log.txt"
+: > "$LOG"
+echo "=== Mario Kart Wii (RMCE01) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
+echo "GAMEDIR=$GAMEDIR CFW=${CFW_NAME:-unknown} DEVICE=${DEVICE_NAME:-unknown}" >> "$LOG"
+
+# Hold CPU/GPU at top non-overclocked frequencies during gameplay and restore on exit.
+STATE_DIR="${XDG_RUNTIME_DIR:-/var/run}/mkw-port-clocks"
+save_and_set() {
+  local name="$1" file="$2" val="$3" old
+  [ -w "$file" ] && [ -n "$val" ] || return 0
+  old="$(cat "$file" 2>/dev/null)" || return 0
+  [ -n "$old" ] || return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  printf '%s\n%s\n' "$file" "$old" > "$STATE_DIR/$name"
+  printf '%s\n' "$val" > "$file" 2>/dev/null || true
+}
+restore_clocks() {
+  local note file old
+  [ -d "$STATE_DIR" ] || return 0
+  for note in "$STATE_DIR"/*; do
+    [ -f "$note" ] || continue
+    { read -r file; read -r old; } < "$note"
+    printf '%s\n' "$old" > "$file" 2>/dev/null || true
+    rm -f "$note"
+  done
+  rmdir "$STATE_DIR" 2>/dev/null || true
+}
+cleanup() {
+  if [ -n "${COMBO_PID:-}" ]; then
+    kill "$COMBO_PID" 2>/dev/null || true
+  fi
+  restore_clocks
+  if command -v pm_finish >/dev/null 2>&1; then
+    pm_finish
+  fi
+}
+trap cleanup EXIT
+trap 'if [ -n "${GAME_PID:-}" ]; then kill "$GAME_PID" 2>/dev/null; wait "$GAME_PID" 2>/dev/null; fi; exit 143' HUP INT TERM
+
+restore_clocks
+save_and_set cpu_gov /sys/devices/system/cpu/cpufreq/policy0/scaling_governor performance
+for gpu_dir in /sys/class/devfreq/fde60000.gpu /sys/class/devfreq/gpu /sys/class/devfreq/*gpu*; do
+  if [ -d "$gpu_dir" ] && [ -r "$gpu_dir/available_frequencies" ]; then
+    gpu_max="$(tr ' ' '\n' < "$gpu_dir/available_frequencies" 2>/dev/null | sort -n | tail -n 1)"
+    save_and_set gpu_min "$gpu_dir/min_freq" "$gpu_max"
+    break
+  fi
+done
+
+# Locate the user's USA/NTSC-U RMCE01 disc image (.rvz or .wia).
+# Prefer baserom/, with fallback to the port root directory.
+DISC=""
+for dir in "$GAMEDIR/baserom" "$GAMEDIR"; do
+  for candidate in "$dir/disc.rvz" "$dir/disc.wia" "$dir/DISC.RVZ" "$dir/DISC.WIA"; do
+    if [ -f "$candidate" ]; then
+      DISC="$candidate"
+      break 2
+    fi
+  done
+  shopt -s nullglob nocaseglob
+  matches=("$dir"/*.rvz "$dir"/*.wia)
+  shopt -u nullglob nocaseglob
+  if [ "${#matches[@]}" -ge 1 ]; then
+    DISC="${matches[0]}"
+    break
+  fi
+done
+
+if [ -z "$DISC" ]; then
+  MSG="No Mario Kart Wii .rvz or .wia disc image found in $GAMEDIR/baserom. Convert your USA (RMCE01) ISO to RVZ (Zstandard) in Dolphin and copy it there as disc.rvz."
+  echo "$MSG" | tee -a "$LOG" >&2
+  shopt -s nullglob nocaseglob
+  bad=("$GAMEDIR/baserom"/*.iso "$GAMEDIR/baserom"/*.wbfs "$GAMEDIR/baserom"/*.gcz "$GAMEDIR/baserom"/*.ciso "$GAMEDIR"/*.iso "$GAMEDIR"/*.wbfs "$GAMEDIR"/*.gcz "$GAMEDIR"/*.ciso)
+  shopt -u nullglob nocaseglob
+  if [ "${#bad[@]}" -ge 1 ]; then
+    echo "Detected unsupported image format: ${bad[0]} (convert to Zstandard .rvz in Dolphin)." | tee -a "$LOG" >&2
+  fi
+  if command -v pm_message >/dev/null 2>&1; then
+    pm_message "$MSG"
+    sleep 6
+  fi
+  exit 1
+fi
+
+echo "Using disc image: $DISC" >> "$LOG"
+
+# Starlet defaults to USA/NTSC setting.txt (AREA=USA, VIDEO=NTSC), matching RMCE01.
+
+# MiniLoong Pocket 1 has 1 analog stick and Nintendo-labeled face buttons.
+export ANALOG_STICKS="${ANALOG_STICKS:-1}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/var/run}"
+if [ -z "${SDL_GAMECONTROLLERCONFIG:-}" ] && [ -n "${sdl_controllerconfig:-}" ]; then
+  export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+fi
+export LD_LIBRARY_PATH="$GAMEDIR/libs.aarch64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+if [ ! -f "$GAMEDIR/mkw" ]; then
+  echo "Missing binary: $GAMEDIR/mkw" | tee -a "$LOG" >&2
+  exit 1
+fi
+chmod +x "$GAMEDIR/mkw" 2>/dev/null || true
+
+if command -v pm_platform_helper >/dev/null 2>&1; then
+  pm_platform_helper "$GAMEDIR/mkw"
+fi
+
+echo "Launching: $GAMEDIR/mkw $DISC $GAMEDIR/saves $GAMEDIR/cache" >> "$LOG"
+"$GAMEDIR/mkw" "$DISC" "$GAMEDIR/saves" "$GAMEDIR/cache" >> "$LOG" 2>&1 &
+GAME_PID=$!
+
+if command -v python3 >/dev/null 2>&1 && [ -f "$GAMEDIR/helpers/exit_combo.py" ]; then
+  python3 "$GAMEDIR/helpers/exit_combo.py" "$GAME_PID" >> "$LOG" 2>&1 &
+  COMBO_PID=$!
+fi
+
+wait "$GAME_PID"
+CODE=$?
+[ "$CODE" -eq 143 ] && CODE=0
+echo "=== mkw exited with code $CODE ===" >> "$LOG"
+exit "$CODE"

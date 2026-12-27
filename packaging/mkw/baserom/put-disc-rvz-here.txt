@@ -1,0 +1,8 @@
+Place your legally dumped USA/NTSC-U (RMCE01) Mario Kart Wii disc image in this baserom/ folder as:
+
+  disc.rvz
+
+(Any .rvz or .wia filename inside baserom/ will also be detected automatically.)
+
+Convert .iso / .wbfs / .gcz to RVZ (Zstandard compression) in Dolphin:
+  Right-click game -> Convert File -> Format: RVZ, Compression: Zstandard

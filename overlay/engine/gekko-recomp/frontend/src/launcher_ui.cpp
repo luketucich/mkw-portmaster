@@ -1,0 +1,782 @@
+#include "launcher_ui.hpp"
+#include "ui_draw.hpp"
+
+#include <starlet/host/pad.hpp>
+#include <starlet/host/quit.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace gcrt {
+namespace {
+
+using starlet::host::bit;
+using starlet::host::Gamepad;
+using starlet::host::Input;
+using ui::Color;
+using ui::push_border;
+using ui::push_quad;
+using ui::push_text;
+using ui::Vertex;
+
+enum class Screen {
+    home,
+    controls,
+    settings,
+    input_test,
+};
+
+// Home rows.
+constexpr int kHomePlay = 0;
+constexpr int kHomeRetro = 1;
+constexpr int kHomeControls = 2;
+constexpr int kHomeSettings = 3;
+constexpr int kHomeTest = 4;
+constexpr int kHomeQuit = 5;
+constexpr int kHomeCount = 6;
+
+// Controls rows.
+constexpr int kCtrlButtons = 12;
+constexpr int kCtrlDpadStick = 12;
+constexpr int kCtrlDeadzone = 13;
+constexpr int kCtrlLAnalog = 14;
+constexpr int kCtrlRAnalog = 15;
+constexpr int kCtrlPresetDefault = 16;
+constexpr int kCtrlPresetComfort = 17;
+constexpr int kCtrlSave = 18;
+constexpr int kCtrlCancel = 19;
+constexpr int kCtrlCount = 20;
+
+// Settings rows.
+constexpr int kSetDrawRate = 0;
+constexpr int kSetEfbHeight = 1;
+constexpr int kSetQueue = 2;
+constexpr int kSetIosTrace = 3;
+constexpr int kSetShowLauncher = 4;
+constexpr int kSetSave = 5;
+constexpr int kSetReset = 6;
+constexpr int kSetCancel = 7;
+constexpr int kSetCount = 8;
+
+const char* kCtrlNames[kCtrlButtons] = {
+    "A (GAS)",   "B (BRAKE)", "X",        "Y",
+    "L (ITEM)",  "R (DRIFT)", "Z",        "START",
+    "D-UP(TRK)", "D-DOWN",    "D-LEFT",   "D-RIGHT",
+};
+
+constexpr std::uint64_t kBindTimeoutNs = 3000000000ull;
+constexpr std::uint64_t kRepeatDelayNs = 340000000ull;
+constexpr std::uint64_t kRepeatRateNs = 110000000ull;
+constexpr std::uint64_t kTestExitHoldNs = 600000000ull;
+
+std::uint64_t steady_ns() {
+    using namespace std::chrono;
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+std::string basename_of(const std::string& p) {
+    const std::size_t slash = p.find_last_of("/\\");
+    return slash == std::string::npos ? p : p.substr(slash + 1);
+}
+
+std::string upper_trunc(std::string s, std::size_t max_len) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A') : char(c);
+    });
+    if (s.size() > max_len) {
+        if (max_len > 3) s = s.substr(0, max_len - 3) + "...";
+        else s.resize(max_len);
+    }
+    return s;
+}
+
+const char* dpad_mode_str(DpadStickMode m) {
+    switch (m) {
+    case DpadStickMode::on: return "ON (SEL=DPAD)";
+    case DpadStickMode::off: return "OFF";
+    default: return "AUTO";
+    }
+}
+
+const char* analog_mode_str(AnalogMode m) {
+    switch (m) {
+    case AnalogMode::full: return "FULL (255)";
+    case AnalogMode::axis: return "AXIS ONLY";
+    default: return "AUTO";
+    }
+}
+
+std::string format_labels(std::uint32_t mask) {
+    std::string out;
+    for (unsigned i = 0; i <= unsigned(Input::right_trigger); ++i) {
+        if ((mask & (1u << i)) == 0) continue;
+        if (!out.empty()) out += "+";
+        out += input_label(Input(i));
+    }
+    return out.empty() ? "NONE" : out;
+}
+
+std::uint32_t raw_mask(const Gamepad& pad, std::int16_t threshold) {
+    if (!pad.connected) return 0;
+    std::uint32_t m = 0;
+    for (unsigned i = 0; i <= unsigned(Input::right_trigger); ++i)
+        if (starlet::host::pressed(pad, Input(i), threshold)) m |= (1u << i);
+    return m;
+}
+
+void merge_keyboard_nav(std::uint32_t& mask) {
+    const Uint8* k = SDL_GetKeyboardState(nullptr);
+    if (k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W]) mask |= bit(Input::dpad_up);
+    if (k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S]) mask |= bit(Input::dpad_down);
+    if (k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A]) mask |= bit(Input::dpad_left);
+    if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) mask |= bit(Input::dpad_right);
+    if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_Z]) mask |= bit(Input::east);
+    if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_X]) mask |= bit(Input::south);
+    if (k[SDL_SCANCODE_BACKSPACE] || k[SDL_SCANCODE_C]) mask |= bit(Input::west);
+}
+
+void apply_comfort_preset(ControlsConfig& cfg, bool by_label) {
+    const std::string path = cfg.path;
+    cfg = default_controls_config(by_label);
+    cfg.path = path;
+    cfg.mapping.l = bit(Input::left_shoulder);
+    cfg.mapping.r = bit(Input::right_shoulder);
+    cfg.mapping.z = bit(Input::right_trigger);
+    cfg.mapping.up = bit(Input::dpad_up) | bit(Input::west);
+    apply_controls_derived(cfg);
+}
+
+} // namespace
+
+LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& controllers,
+                            const LauncherOptions& opts, LauncherConfig& launcher_cfg,
+                            ControlsConfig& controls_cfg) {
+    auto say = [&](const std::string& s) {
+        if (opts.logger) opts.logger(s.c_str());
+    };
+
+    // Allow skipping the launcher unless --launcher or L1 is held at boot.
+    controllers.update();
+    Gamepad boot_pad = controllers.state(0);
+    const std::uint32_t boot_mask = raw_mask(boot_pad, controls_cfg.trigger_threshold);
+    if (!opts.force_open && !launcher_cfg.show_launcher && (boot_mask & bit(Input::left_shoulder)) == 0) {
+        say("Launcher: skipped (show_launcher = off; hold L1 at boot to open)\n");
+        return LauncherResult::play;
+    }
+
+    say("Launcher: opened\n");
+
+    ui::Canvas canvas;
+    canvas.ensure(opts.logger);
+
+    Screen screen = Screen::home;
+    int home_sel = 0;
+    int ctrl_sel = 0;
+    int ctrl_scroll = 0;
+    int set_sel = 0;
+
+    ControlsConfig ctrl_draft = controls_cfg;
+    LauncherConfig set_draft = launcher_cfg;
+
+    bool binding = false;
+    bool bind_wait_release = false;
+    std::uint64_t bind_deadline_ns = 0;
+
+    std::string status;
+    std::uint64_t status_until_ns = 0;
+    auto set_status = [&](const std::string& msg, std::uint64_t now, std::uint64_t dur_ns = 2000000000ull) {
+        status = msg;
+        status_until_ns = now + dur_ns;
+    };
+
+    bool test_hold_active = false;
+    std::uint64_t test_hold_start = 0;
+
+    std::uint32_t prev_mask = boot_mask;
+    bool wait_initial_release = (boot_mask != 0);
+    int repeat_dir = 0;
+    std::uint64_t repeat_next_ns = 0;
+
+    bool running = true;
+    LauncherResult result = LauncherResult::quit;
+
+    auto wait_all_released = [&](std::uint64_t max_ms) {
+        const std::uint64_t end = steady_ns() + max_ms * 1000000ull;
+        while (steady_ns() < end) {
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) {
+                if (ev.type == SDL_QUIT) return;
+            }
+            controllers.update();
+            std::uint32_t m = raw_mask(controllers.state(0), controls_cfg.trigger_threshold);
+            merge_keyboard_nav(m);
+            if (m == 0) return;
+            SDL_Delay(16);
+        }
+    };
+
+    while (running) {
+        const std::uint64_t now = steady_ns();
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) {
+                result = LauncherResult::quit;
+                running = false;
+            }
+        }
+        if (starlet::host::quit_requested()) {
+            result = LauncherResult::quit;
+            running = false;
+        }
+        if (!running) break;
+
+        controllers.update();
+        const Gamepad raw_pad = controllers.state(0);
+        const std::uint32_t pad_bits = raw_mask(raw_pad, controls_cfg.trigger_threshold);
+        std::uint32_t nav_bits = pad_bits;
+        if (!(screen == Screen::controls && binding) && screen != Screen::input_test) {
+            merge_keyboard_nav(nav_bits);
+        }
+        if (wait_initial_release) {
+            if (nav_bits == 0) wait_initial_release = false;
+            prev_mask = nav_bits;
+        }
+        const std::uint32_t pressed = wait_initial_release ? 0u : (nav_bits & ~prev_mask);
+        prev_mask = nav_bits;
+
+        if (status_until_ns && now >= status_until_ns) {
+            status.clear();
+            status_until_ns = 0;
+        }
+
+        // Update input & menu logic.
+        if (screen == Screen::home) {
+            const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+            if (dir != 0 && !wait_initial_release) {
+                if (dir != repeat_dir) {
+                    repeat_dir = dir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    home_sel = (home_sel + dir + kHomeCount) % kHomeCount;
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    home_sel = (home_sel + dir + kHomeCount) % kHomeCount;
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            if (pressed & bit(Input::east)) {
+                if (home_sel == kHomePlay) {
+                    result = LauncherResult::play;
+                    running = false;
+                } else if (home_sel == kHomeRetro) {
+                    set_status("RETRO REWIND SUPPORT COMING SOON", now, 2500000000ull);
+                } else if (home_sel == kHomeControls) {
+                    ctrl_draft = controls_cfg;
+                    ctrl_sel = 0;
+                    ctrl_scroll = 0;
+                    binding = false;
+                    bind_wait_release = false;
+                    screen = Screen::controls;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (home_sel == kHomeSettings) {
+                    set_draft = launcher_cfg;
+                    set_sel = 0;
+                    screen = Screen::settings;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (home_sel == kHomeTest) {
+                    screen = Screen::input_test;
+                    test_hold_active = false;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (home_sel == kHomeQuit) {
+                    result = LauncherResult::quit;
+                    running = false;
+                }
+            } else if (pressed & bit(Input::start)) {
+                result = LauncherResult::play;
+                running = false;
+            }
+        } else if (screen == Screen::controls) {
+            if (binding) {
+                if (bind_wait_release) {
+                    if (pad_bits == 0) {
+                        bind_wait_release = false;
+                        bind_deadline_ns = now + kBindTimeoutNs;
+                        set_status("PRESS ANY BUTTON (3S TIMEOUT)", now, kBindTimeoutNs);
+                    }
+                } else if (now >= bind_deadline_ns) {
+                    binding = false;
+                    set_status("BIND CANCELLED", now, 1500000000ull);
+                } else if (pressed != 0) {
+                    for (unsigned i = 0; i <= unsigned(Input::right_trigger); ++i) {
+                        if ((pressed & (1u << i)) == 0) continue;
+                        button_slot(ctrl_draft.mapping, ctrl_sel) = (1u << i);
+                        binding = false;
+                        set_status(std::string("BOUND ") + input_label(Input(i)), now, 1500000000ull);
+                        break;
+                    }
+                }
+            } else {
+                const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+                if (dir != 0 && !wait_initial_release) {
+                    if (dir != repeat_dir) {
+                        repeat_dir = dir;
+                        repeat_next_ns = now + kRepeatDelayNs;
+                        ctrl_sel = (ctrl_sel + dir + kCtrlCount) % kCtrlCount;
+                    } else if (now >= repeat_next_ns) {
+                        repeat_next_ns = now + kRepeatRateNs;
+                        ctrl_sel = (ctrl_sel + dir + kCtrlCount) % kCtrlCount;
+                    }
+                } else {
+                    repeat_dir = 0;
+                }
+
+                auto save_ctrl = [&] {
+                    apply_controls_derived(ctrl_draft);
+                    std::string err;
+                    if (!save_controls_config(ctrl_draft.path, ctrl_draft, err)) {
+                        set_status("SAVE FAILED", now, 2000000000ull);
+                        say("Controls: save failed: " + err + "\n");
+                        return;
+                    }
+                    ctrl_draft.loaded_from_file = true;
+                    controls_cfg = ctrl_draft;
+                    say("Controls: saved " + controls_cfg.path + ": " + controls_summary(controls_cfg) + "\n");
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    set_status("CONTROLS SAVED", now, 1800000000ull);
+                };
+
+                const int lr = ((pressed & bit(Input::dpad_right)) ? 1 : 0) - ((pressed & bit(Input::dpad_left)) ? 1 : 0);
+                if (pressed & bit(Input::south)) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (pressed & bit(Input::start)) {
+                    save_ctrl();
+                } else if (ctrl_sel < kCtrlButtons && (pressed & bit(Input::west))) {
+                    button_slot(ctrl_draft.mapping, ctrl_sel) = 0;
+                    set_status(std::string(kCtrlNames[ctrl_sel]) + " CLEARED", now, 1200000000ull);
+                } else if (lr != 0) {
+                    if (ctrl_sel == kCtrlDpadStick) {
+                        int v = (int(ctrl_draft.dpad_as_stick) + lr + 3) % 3;
+                        ctrl_draft.dpad_as_stick = DpadStickMode(v);
+                    } else if (ctrl_sel == kCtrlDeadzone) {
+                        ctrl_draft.stick_deadzone = std::clamp(ctrl_draft.stick_deadzone + lr * 0.02f, 0.0f, 0.34f);
+                    } else if (ctrl_sel == kCtrlLAnalog) {
+                        int v = (int(ctrl_draft.l_analog) + lr + 3) % 3;
+                        ctrl_draft.l_analog = AnalogMode(v);
+                    } else if (ctrl_sel == kCtrlRAnalog) {
+                        int v = (int(ctrl_draft.r_analog) + lr + 3) % 3;
+                        ctrl_draft.r_analog = AnalogMode(v);
+                    }
+                } else if (pressed & bit(Input::east)) {
+                    if (ctrl_sel < kCtrlButtons) {
+                        binding = true;
+                        bind_wait_release = true;
+                        bind_deadline_ns = now + kBindTimeoutNs;
+                        set_status("RELEASE BUTTON...", now, kBindTimeoutNs);
+                    } else if (ctrl_sel == kCtrlDpadStick) {
+                        ctrl_draft.dpad_as_stick = DpadStickMode((int(ctrl_draft.dpad_as_stick) + 1) % 3);
+                    } else if (ctrl_sel == kCtrlDeadzone) {
+                        float next = ctrl_draft.stick_deadzone + 0.02f;
+                        if (next > 0.34f) next = 0.0f;
+                        ctrl_draft.stick_deadzone = next;
+                    } else if (ctrl_sel == kCtrlLAnalog) {
+                        ctrl_draft.l_analog = AnalogMode((int(ctrl_draft.l_analog) + 1) % 3);
+                    } else if (ctrl_sel == kCtrlRAnalog) {
+                        ctrl_draft.r_analog = AnalogMode((int(ctrl_draft.r_analog) + 1) % 3);
+                    } else if (ctrl_sel == kCtrlPresetDefault) {
+                        const std::string p = ctrl_draft.path;
+                        ctrl_draft = default_controls_config(opts.by_label);
+                        ctrl_draft.path = p;
+                        set_status("LOADED DEFAULT PRESET", now, 1800000000ull);
+                    } else if (ctrl_sel == kCtrlPresetComfort) {
+                        apply_comfort_preset(ctrl_draft, opts.by_label);
+                        set_status("LOADED COMFORT PRESET (R1=DRIFT)", now, 1800000000ull);
+                    } else if (ctrl_sel == kCtrlSave) {
+                        save_ctrl();
+                    } else if (ctrl_sel == kCtrlCancel) {
+                        screen = Screen::home;
+                        wait_initial_release = true;
+                        status.clear();
+                    }
+                }
+            }
+        } else if (screen == Screen::settings) {
+            const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+            if (dir != 0 && !wait_initial_release) {
+                if (dir != repeat_dir) {
+                    repeat_dir = dir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    set_sel = (set_sel + dir + kSetCount) % kSetCount;
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    set_sel = (set_sel + dir + kSetCount) % kSetCount;
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            const int lr = ((pressed & bit(Input::dpad_right)) ? 1 : 0) - ((pressed & bit(Input::dpad_left)) ? 1 : 0);
+            auto cycle_setting = [&](int row, int step) {
+                if (row == kSetDrawRate) set_draft.draw_rate = (set_draft.draw_rate == 30) ? 0 : 30;
+                else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
+                else if (row == kSetQueue) set_draft.queued_tasks = (set_draft.queued_tasks + step + 5) % 5;
+                else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
+                else if (row == kSetShowLauncher) set_draft.show_launcher = !set_draft.show_launcher;
+            };
+            auto save_settings = [&] {
+                std::string err;
+                if (!save_launcher_config(set_draft.path, set_draft, err)) {
+                    set_status("SAVE FAILED", now, 2000000000ull);
+                    say("Launcher: save failed: " + err + "\n");
+                    return;
+                }
+                launcher_cfg = set_draft;
+                say("Launcher: saved " + launcher_cfg.path + "\n");
+                screen = Screen::home;
+                wait_initial_release = true;
+                set_status("SETTINGS SAVED", now, 1800000000ull);
+            };
+            if (pressed & bit(Input::south)) {
+                screen = Screen::home;
+                wait_initial_release = true;
+                status.clear();
+            } else if (pressed & bit(Input::start)) {
+                save_settings();
+            } else if (lr != 0 && set_sel < kSetSave) {
+                cycle_setting(set_sel, lr);
+            } else if (pressed & bit(Input::east)) {
+                if (set_sel < kSetSave) cycle_setting(set_sel, 1);
+                else if (set_sel == kSetSave) save_settings();
+                else if (set_sel == kSetReset) {
+                    const std::string p = set_draft.path;
+                    set_draft = default_launcher_config();
+                    set_draft.path = p;
+                    set_status("SETTINGS RESET (NOT SAVED)", now, 1800000000ull);
+                } else if (set_sel == kSetCancel) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    status.clear();
+                }
+            }
+        } else if (screen == Screen::input_test) {
+            const Uint8* kb = SDL_GetKeyboardState(nullptr);
+            if (kb[SDL_SCANCODE_ESCAPE]) {
+                screen = Screen::home;
+                wait_initial_release = true;
+            }
+            const bool hold_exit = !wait_initial_release &&
+                                   ((pad_bits & (bit(Input::south) | bit(Input::start))) != 0);
+            if (hold_exit) {
+                if (!test_hold_active) {
+                    test_hold_active = true;
+                    test_hold_start = now;
+                } else if (now - test_hold_start >= kTestExitHoldNs) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    test_hold_active = false;
+                }
+            } else {
+                test_hold_active = false;
+            }
+        }
+
+        // Render frame.
+        int w = 0, h = 0;
+        SDL_GL_GetDrawableSize(window, &w, &h);
+        if (w > 0 && h > 0) {
+            const int scale = std::max(1, std::min(w / 280, h / 210));
+            const float cw = 6.0f * scale;
+            const float ch = 8.0f * scale;
+            const float pad_x = float(scale) * 8.0f;
+            const float header_h = ch + float(scale) * 10.0f;
+            const float footer_h = ch + float(scale) * 8.0f;
+
+            std::vector<Vertex> verts;
+            verts.reserve(24576);
+
+            // Header bar.
+            push_quad(verts, 0.0f, 0.0f, float(w), header_h, {0.09f, 0.14f, 0.22f, 1.0f});
+            push_quad(verts, 0.0f, header_h - scale, float(w), float(scale), {0.26f, 0.62f, 0.98f, 1.0f});
+            std::string title_txt = "MARIO KART WII  //  ";
+            if (screen == Screen::home) title_txt += "LAUNCHER";
+            else if (screen == Screen::controls) title_txt += "CONTROLS & REMAP";
+            else if (screen == Screen::settings) title_txt += "SETTINGS";
+            else title_txt += "INPUT TEST";
+            push_text(verts, pad_x, float(scale) * 5.0f, scale, title_txt, {0.92f, 0.96f, 1.0f, 1.0f});
+
+            // Footer bar.
+            const float fy = float(h) - footer_h;
+            push_quad(verts, 0.0f, fy, float(w), footer_h, {0.08f, 0.11f, 0.17f, 1.0f});
+            push_quad(verts, 0.0f, fy, float(w), float(scale), {0.20f, 0.28f, 0.40f, 1.0f});
+            std::string legend;
+            if (!status.empty()) {
+                legend = status;
+            } else if (screen == Screen::home) {
+                legend = "A:OPEN  SEL+START:QUIT  IN-GAME:SEL+L1+R1";
+            } else if (screen == Screen::controls) {
+                legend = "A:EDIT  Y:CLEAR  L/R:ADJ  ST:SAVE  B:BACK";
+            } else if (screen == Screen::settings) {
+                legend = "A/L/R:CHANGE   START:SAVE   B:BACK";
+            } else {
+                legend = "HOLD B OR START (0.6S) TO GO BACK";
+            }
+            const Color lc = !status.empty() ? Color{1.0f, 0.88f, 0.35f, 1.0f} : Color{0.68f, 0.76f, 0.88f, 1.0f};
+            push_text(verts, pad_x, fy + float(scale) * 4.0f, scale, legend, lc);
+
+            const float body_top = header_h + float(scale) * 6.0f;
+            const float body_h = fy - body_top - float(scale) * 4.0f;
+            const float card_x = pad_x;
+            const float card_w = float(w) - 2.0f * pad_x;
+
+            if (screen == Screen::home) {
+                // Disc badge.
+                const std::string disc_str = "DISC: " + upper_trunc(basename_of(opts.disc_path), 34);
+                push_text(verts, card_x, body_top, scale, disc_str, {0.62f, 0.74f, 0.88f, 1.0f});
+
+                const float list_top = body_top + ch + float(scale) * 7.0f;
+                const float row_gap = float(scale) * 4.0f;
+                const float row_h = std::min(ch + float(scale) * 11.0f, (body_h - ch - float(scale) * 9.0f) / kHomeCount - row_gap);
+                const char* labels[kHomeCount] = {
+                    "PLAY MARIO KART WII",
+                    "RETRO REWIND",
+                    "CONTROLS & REMAP",
+                    "SETTINGS",
+                    "INPUT TEST",
+                    "QUIT",
+                };
+                const char* badges[kHomeCount] = {
+                    "USA / RMCE01",
+                    "COMING SOON",
+                    "REMAP BUTTONS",
+                    "FPS / EFB / LOG",
+                    "LIVE CHECK",
+                    "BACK TO DARKOS",
+                };
+                for (int i = 0; i < kHomeCount; ++i) {
+                    const float ry = list_top + float(i) * (row_h + row_gap);
+                    const bool sel = (i == home_sel);
+                    const bool dim = (i == kHomeRetro);
+                    const Color bg = sel
+                        ? (dim ? Color{0.20f, 0.22f, 0.28f, 1.0f} : Color{0.15f, 0.34f, 0.58f, 1.0f})
+                        : Color{0.09f, 0.12f, 0.18f, 1.0f};
+                    push_quad(verts, card_x, ry, card_w, row_h, bg);
+                    push_border(verts, card_x, ry, card_w, row_h, float(scale),
+                                sel ? Color{0.42f, 0.76f, 1.0f, 1.0f} : Color{0.18f, 0.24f, 0.34f, 1.0f});
+                    const float ty = ry + (row_h - ch) * 0.5f;
+                    const Color tc = dim ? Color{0.62f, 0.66f, 0.72f, 1.0f}
+                                   : sel ? Color{1.0f, 1.0f, 1.0f, 1.0f}
+                                         : Color{0.84f, 0.88f, 0.94f, 1.0f};
+                    const Color bc = (i == kHomePlay) ? Color{0.48f, 0.94f, 0.60f, 1.0f}
+                                   : dim              ? Color{0.92f, 0.72f, 0.36f, 1.0f}
+                                                      : Color{0.64f, 0.78f, 0.94f, 1.0f};
+                    push_text(verts, card_x + float(scale) * 6.0f, ty, scale, std::string(sel ? "> " : "  ") + labels[i], tc);
+                    const std::string b = badges[i];
+                    const float bx = card_x + card_w - float(b.size()) * cw - float(scale) * 6.0f;
+                    push_text(verts, bx, ty, scale, b, bc);
+                }
+            } else if (screen == Screen::controls) {
+                const float row_h = ch + float(scale) * 4.5f;
+                const int visible = std::max(6, int(body_h / row_h) - 1);
+                if (ctrl_sel < ctrl_scroll) ctrl_scroll = ctrl_sel;
+                if (ctrl_sel >= ctrl_scroll + visible) ctrl_scroll = ctrl_sel - visible + 1;
+                ctrl_scroll = std::clamp(ctrl_scroll, 0, std::max(0, kCtrlCount - visible));
+
+                // Panel box.
+                push_quad(verts, card_x, body_top, card_w, body_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+
+                if (ctrl_scroll > 0) {
+                    push_text(verts, card_x + card_w - cw * 4.0f, body_top + scale, scale, "^", {0.55f, 0.80f, 1.0f, 1.0f});
+                }
+                if (ctrl_scroll + visible < kCtrlCount) {
+                    push_text(verts, card_x + card_w - cw * 4.0f, body_top + body_h - ch - scale, scale, "v", {0.55f, 0.80f, 1.0f, 1.0f});
+                }
+
+                for (int v = 0; v < visible && ctrl_scroll + v < kCtrlCount; ++v) {
+                    const int i = ctrl_scroll + v;
+                    const float ry = body_top + float(scale) * 3.0f + float(v) * row_h;
+                    const bool sel = (i == ctrl_sel);
+                    if (sel) {
+                        const Color hi = binding ? Color{0.48f, 0.34f, 0.06f, 1.0f} : Color{0.15f, 0.34f, 0.56f, 1.0f};
+                        push_quad(verts, card_x + float(scale) * 2.0f, ry - float(scale),
+                                  card_w - float(scale) * 4.0f, row_h, hi);
+                    }
+                    std::string left, right;
+                    if (i < kCtrlButtons) {
+                        left = kCtrlNames[i];
+                        right = (sel && binding) ? (bind_wait_release ? "RELEASE..." : "PRESS KEY...")
+                                                 : format_labels(button_slot(ctrl_draft.mapping, i));
+                    } else if (i == kCtrlDpadStick) {
+                        left = "DPAD AS STICK";
+                        right = dpad_mode_str(ctrl_draft.dpad_as_stick);
+                    } else if (i == kCtrlDeadzone) {
+                        left = "STICK DEADZONE";
+                        char dzbuf[16];
+                        std::snprintf(dzbuf, sizeof dzbuf, "%d%%", int(std::lround(ctrl_draft.stick_deadzone * 100.0f)));
+                        right = dzbuf;
+                    } else if (i == kCtrlLAnalog) {
+                        left = "L ANALOG MODE";
+                        right = analog_mode_str(ctrl_draft.l_analog);
+                    } else if (i == kCtrlRAnalog) {
+                        left = "R ANALOG MODE";
+                        right = analog_mode_str(ctrl_draft.r_analog);
+                    } else if (i == kCtrlPresetDefault) {
+                        left = "PRESET: DEFAULT";
+                        right = "NINTENDO LABEL";
+                    } else if (i == kCtrlPresetComfort) {
+                        left = "PRESET: COMFORT";
+                        right = "R1=DRIFT Y=TRK";
+                    } else if (i == kCtrlSave) {
+                        left = "SAVE & BACK";
+                        right = "CONTROLS.CFG";
+                    } else {
+                        left = "CANCEL";
+                        right = "DISCARD EDITS";
+                    }
+                    const float ty = ry + (row_h - ch) * 0.5f - float(scale);
+                    const Color tc = sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f};
+                    const Color vc = (sel && binding) ? Color{1.0f, 0.90f, 0.30f, 1.0f}
+                                   : (i == kCtrlSave) ? Color{0.48f, 0.94f, 0.60f, 1.0f}
+                                   : (i >= kCtrlPresetDefault) ? Color{0.58f, 0.84f, 1.0f, 1.0f}
+                                                               : Color{0.96f, 0.82f, 0.40f, 1.0f};
+                    push_text(verts, card_x + float(scale) * 5.0f, ty, scale, (sel ? "> " : "  ") + left, tc);
+                    const std::string rdisp = upper_trunc(right, 18);
+                    const float rx = card_x + card_w - float(rdisp.size()) * cw - float(scale) * 8.0f;
+                    push_text(verts, rx, ty, scale, rdisp, vc);
+                }
+            } else if (screen == Screen::settings) {
+                const float row_gap = float(scale) * 3.0f;
+                const float row_h = std::min(ch + float(scale) * 9.0f, (body_h - float(scale) * 6.0f) / kSetCount - row_gap);
+                const char* names[kSetCount] = {
+                    "FRAME RATE CAP",
+                    "INTERNAL EFB HEIGHT",
+                    "GL TASK QUEUE",
+                    "IOS TRACE LOG",
+                    "LAUNCHER ON BOOT",
+                    "SAVE & BACK",
+                    "RESET DEFAULTS",
+                    "CANCEL",
+                };
+                std::string vals[kSetCount];
+                vals[kSetDrawRate] = (set_draft.draw_rate == 30) ? "30 FPS CAP" : "AUTO (60 FPS)";
+                vals[kSetEfbHeight] = std::to_string(set_draft.efb_height);
+                vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
+                vals[kSetIosTrace] = set_draft.ios_trace ? "ON (DEBUG)" : "OFF";
+                vals[kSetShowLauncher] = set_draft.show_launcher ? "ON" : "OFF (HOLD L1)";
+                vals[kSetSave] = "LAUNCHER.CFG";
+                vals[kSetReset] = "RESTORE";
+                vals[kSetCancel] = "DISCARD EDITS";
+                for (int i = 0; i < kSetCount; ++i) {
+                    const float ry = body_top + float(i) * (row_h + row_gap);
+                    const bool sel = (i == set_sel);
+                    push_quad(verts, card_x, ry, card_w, row_h,
+                              sel ? Color{0.15f, 0.34f, 0.56f, 1.0f} : Color{0.09f, 0.12f, 0.18f, 1.0f});
+                    push_border(verts, card_x, ry, card_w, row_h, float(scale),
+                                sel ? Color{0.42f, 0.76f, 1.0f, 1.0f} : Color{0.18f, 0.24f, 0.34f, 1.0f});
+                    const float ty = ry + (row_h - ch) * 0.5f;
+                    const Color vc = (i == kSetSave) ? Color{0.48f, 0.94f, 0.60f, 1.0f} : Color{0.96f, 0.82f, 0.40f, 1.0f};
+                    push_text(verts, card_x + float(scale) * 6.0f, ty, scale, std::string(sel ? "> " : "  ") + names[i],
+                              sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f});
+                    const float rx = card_x + card_w - float(vals[i].size()) * cw - float(scale) * 6.0f;
+                    push_text(verts, rx, ty, scale, vals[i], vc);
+                }
+            } else if (screen == Screen::input_test) {
+                push_quad(verts, card_x, body_top, card_w, body_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+
+                if (!raw_pad.connected) {
+                    push_text(verts, card_x + float(scale) * 6.0f, body_top + float(scale) * 10.0f, scale,
+                              "NO SDL GAMECONTROLLER DETECTED", {1.0f, 0.45f, 0.40f, 1.0f});
+                } else {
+                    const struct {
+                        Input in;
+                        const char* lbl;
+                    } pills[] = {
+                        {Input::east, "EAST(A)"},      {Input::south, "SOUTH(B)"},   {Input::north, "NORTH(X)"},
+                        {Input::west, "WEST(Y)"},      {Input::left_shoulder, "L1"}, {Input::right_shoulder, "R1"},
+                        {Input::left_trigger, "L2"},   {Input::right_trigger, "R2"}, {Input::back, "SELECT"},
+                        {Input::start, "START"},       {Input::guide, "MENU"},       {Input::left_stick, "L3"},
+                        {Input::right_stick, "R3"},    {Input::dpad_up, "UP"},       {Input::dpad_down, "DOWN"},
+                        {Input::dpad_left, "LEFT"},    {Input::dpad_right, "RIGHT"},
+                    };
+                    const int pcols = 4;
+                    const float gap = float(scale) * 3.0f;
+                    const float pw = (card_w - float(scale) * 12.0f - gap * float(pcols - 1)) / float(pcols);
+                    const float ph = ch + float(scale) * 6.0f;
+                    for (int i = 0; i < 17; ++i) {
+                        const int col = i % pcols;
+                        const int row = i / pcols;
+                        const float px = card_x + float(scale) * 6.0f + float(col) * (pw + gap);
+                        const float py = body_top + float(scale) * 6.0f + float(row) * (ph + gap);
+                        const bool held = (pad_bits & bit(pills[i].in)) != 0;
+                        push_quad(verts, px, py, pw, ph,
+                                  held ? Color{0.16f, 0.62f, 0.30f, 1.0f} : Color{0.11f, 0.15f, 0.22f, 1.0f});
+                        push_border(verts, px, py, pw, ph, float(scale) * 0.8f,
+                                    held ? Color{0.52f, 1.0f, 0.68f, 1.0f} : Color{0.24f, 0.32f, 0.44f, 1.0f});
+                        push_text(verts, px + float(scale) * 3.0f, py + (ph - ch) * 0.5f, scale, pills[i].lbl,
+                                  held ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.72f, 0.78f, 0.88f, 1.0f});
+                    }
+
+                    // Stick crosshair & axes readout.
+                    const float sy = body_top + float(scale) * 6.0f + 5.0f * (ph + gap) + float(scale) * 4.0f;
+                    const float box = std::min(float(scale) * 34.0f, body_h - (sy - body_top) - float(scale) * 16.0f);
+                    if (box > float(scale) * 12.0f) {
+                        const float bx = card_x + float(scale) * 6.0f;
+                        push_quad(verts, bx, sy, box, box, {0.05f, 0.08f, 0.12f, 1.0f});
+                        push_border(verts, bx, sy, box, box, float(scale), {0.30f, 0.44f, 0.62f, 1.0f});
+                        push_quad(verts, bx + box * 0.5f - 1.0f, sy, 2.0f, box, {0.18f, 0.26f, 0.38f, 1.0f});
+                        push_quad(verts, bx, sy + box * 0.5f - 1.0f, box, 2.0f, {0.18f, 0.26f, 0.38f, 1.0f});
+                        const float dot_x = bx + box * (0.5f + 0.45f * (float(raw_pad.left_x) / 32768.0f));
+                        const float dot_y = sy + box * (0.5f + 0.45f * (float(raw_pad.left_y) / 32768.0f));
+                        const float ds = float(scale) * 3.0f;
+                        push_quad(verts, dot_x - ds * 0.5f, dot_y - ds * 0.5f, ds, ds, {0.42f, 0.96f, 0.58f, 1.0f});
+
+                        char buf[64];
+                        const float tx = bx + box + float(scale) * 8.0f;
+                        std::snprintf(buf, sizeof buf, "L-STK: %6d, %6d", int(raw_pad.left_x), int(raw_pad.left_y));
+                        push_text(verts, tx, sy + float(scale) * 2.0f, scale, buf, {0.86f, 0.92f, 1.0f, 1.0f});
+                        std::snprintf(buf, sizeof buf, "R-STK: %6d, %6d", int(raw_pad.right_x), int(raw_pad.right_y));
+                        push_text(verts, tx, sy + ch + float(scale) * 6.0f, scale, buf, {0.72f, 0.80f, 0.92f, 1.0f});
+                        std::snprintf(buf, sizeof buf, "TRIG L2:%5d R2:%5d", int(raw_pad.left_trigger), int(raw_pad.right_trigger));
+                        push_text(verts, tx, sy + 2.0f * ch + float(scale) * 10.0f, scale, buf, {0.96f, 0.84f, 0.46f, 1.0f});
+                    }
+                }
+
+                // Exit hold progress bar.
+                if (test_hold_active) {
+                    const float frac = std::clamp(float(now - test_hold_start) / float(kTestExitHoldNs), 0.0f, 1.0f);
+                    const float bw = card_w - float(scale) * 12.0f;
+                    const float bh = float(scale) * 5.0f;
+                    const float bx = card_x + float(scale) * 6.0f;
+                    const float by = body_top + body_h - bh - float(scale) * 4.0f;
+                    push_quad(verts, bx, by, bw, bh, {0.16f, 0.20f, 0.28f, 1.0f});
+                    push_quad(verts, bx, by, bw * frac, bh, {1.0f, 0.82f, 0.25f, 1.0f});
+                }
+            }
+
+            canvas.flush(w, h, verts, true, {0.04f, 0.06f, 0.10f, 1.0f});
+            SDL_GL_SwapWindow(window);
+        } else {
+            SDL_Delay(16);
+        }
+    }
+
+    if (result == LauncherResult::play) {
+        wait_all_released(400);
+        say("Launcher: starting Mario Kart Wii\n");
+    } else {
+        say("Launcher: quit selected\n");
+    }
+    canvas.destroy();
+    return result;
+}
+
+} // namespace gcrt

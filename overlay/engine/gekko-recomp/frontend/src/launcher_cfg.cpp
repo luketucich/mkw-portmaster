@@ -1,0 +1,152 @@
+#include "launcher_cfg.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+
+namespace gcrt {
+namespace {
+
+std::string trim(std::string s) {
+    const auto is_ws = [](unsigned char c) { return std::isspace(c) != 0; };
+    while (!s.empty() && is_ws(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && is_ws(static_cast<unsigned char>(s.back()))) s.pop_back();
+    return s;
+}
+
+std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+bool parse_bool(const std::string& v, bool& out) {
+    const std::string t = lower(v);
+    if (t == "1" || t == "on" || t == "true" || t == "yes") { out = true; return true; }
+    if (t == "0" || t == "off" || t == "false" || t == "no") { out = false; return true; }
+    return false;
+}
+
+} // namespace
+
+LauncherConfig default_launcher_config() {
+    return LauncherConfig{};
+}
+
+bool load_launcher_config(const std::string& path, LauncherConfig& out, std::string& warning) {
+    out = default_launcher_config();
+    out.path = path;
+    warning.clear();
+
+    std::ifstream in(path);
+    if (!in.is_open()) return false;
+
+    std::string line;
+    int lineno = 0;
+    while (std::getline(in, line)) {
+        ++lineno;
+        const std::size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        const std::size_t semi = line.find(';');
+        if (semi != std::string::npos) line.resize(semi);
+        line = trim(line);
+        if (line.empty()) continue;
+
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            if (!warning.empty()) warning += "; ";
+            warning += "line " + std::to_string(lineno) + " missing '='";
+            continue;
+        }
+        const std::string key = lower(trim(line.substr(0, eq)));
+        const std::string val = trim(line.substr(eq + 1));
+
+        if (key == "show_launcher") {
+            bool b = true;
+            if (parse_bool(val, b)) out.show_launcher = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid show_launcher '" + val + "'";
+            }
+        } else if (key == "draw_rate") {
+            char* end = nullptr;
+            const long v = std::strtol(val.c_str(), &end, 10);
+            if (end != val.c_str()) {
+                out.draw_rate = (v == 30) ? 30 : 0;
+            }
+        } else if (key == "efb_height") {
+            char* end = nullptr;
+            const long v = std::strtol(val.c_str(), &end, 10);
+            if (end != val.c_str()) {
+                out.efb_height = (v <= 456) ? 456 : 480;
+            }
+        } else if (key == "queued_tasks") {
+            char* end = nullptr;
+            const long v = std::strtol(val.c_str(), &end, 10);
+            if (end != val.c_str()) {
+                out.queued_tasks = static_cast<int>(std::clamp(v, 0L, 4L));
+            }
+        } else if (key == "ios_trace") {
+            bool b = false;
+            if (parse_bool(val, b)) out.ios_trace = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid ios_trace '" + val + "'";
+            }
+        } else if (key == "target") {
+            const std::string t = lower(val);
+            out.target = (t == "retro_rewind") ? "retro_rewind" : "mkw";
+        } else {
+            if (!warning.empty()) warning += "; ";
+            warning += "unknown key '" + key + "'";
+        }
+    }
+    return true;
+}
+
+bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, std::string& error) {
+    const std::string tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) {
+        error = "cannot open " + tmp + " for writing";
+        return false;
+    }
+    std::fprintf(f,
+                 "# Mario Kart Wii PortMaster launcher settings.\n"
+                 "# Edit directly or change them in the on-device Launcher menu.\n"
+                 "\n"
+                 "show_launcher = %s\n"
+                 "# 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS\n"
+                 "draw_rate = %d\n"
+                 "# 480 or 456\n"
+                 "efb_height = %d\n"
+                 "# 0 = auto/default, 1..4\n"
+                 "queued_tasks = %d\n"
+                 "# Log every Wii IOS call (slower; debugging only)\n"
+                 "ios_trace = %s\n"
+                 "# Reserved for future Retro Rewind support\n"
+                 "target = %s\n",
+                 cfg.show_launcher ? "on" : "off",
+                 (cfg.draw_rate == 30) ? 30 : 0,
+                 (cfg.efb_height <= 456) ? 456 : 480,
+                 std::clamp(cfg.queued_tasks, 0, 4),
+                 cfg.ios_trace ? "on" : "off",
+                 cfg.target.empty() ? "mkw" : cfg.target.c_str());
+    const bool ok = std::fflush(f) == 0 && std::fclose(f) == 0;
+    if (!ok) {
+        std::remove(tmp.c_str());
+        error = "failed writing " + tmp;
+        return false;
+    }
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        error = "failed renaming " + tmp + " to " + path;
+        return false;
+    }
+    return true;
+}
+
+} // namespace gcrt

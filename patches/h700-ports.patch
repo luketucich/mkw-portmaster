@@ -1,0 +1,737 @@
+diff --git a/engine/gekko-recomp/CMakeLists.txt b/engine/gekko-recomp/CMakeLists.txt
+index 4d1d740..7b7b413 100644
+--- a/engine/gekko-recomp/CMakeLists.txt
++++ b/engine/gekko-recomp/CMakeLists.txt
+@@ -33,7 +33,14 @@ option(GC_FRONTEND "Build the SDL2/GLES frontend" OFF)
+ if(GC_FRONTEND)
+     find_path(SDL2_INCLUDE_DIR SDL.h PATH_SUFFIXES SDL2 REQUIRED)
+     find_library(SDL2_LIBRARY NAMES SDL2 SDL2-2.0 REQUIRED)
+-    add_library(gcrt_frontend STATIC frontend/src/frontend.cpp recompiler/module_entries.cpp)
++    add_library(gcrt_frontend STATIC
++        frontend/src/frontend.cpp
++        frontend/src/controls_cfg.cpp
++        frontend/src/launcher_cfg.cpp
++        frontend/src/launcher_ui.cpp
++        frontend/src/remap_ui.cpp
++        frontend/src/ui_draw.cpp
++        recompiler/module_entries.cpp)
+     target_include_directories(gcrt_frontend PUBLIC frontend/include PRIVATE "${SDL2_INCLUDE_DIR}")
+     target_link_libraries(gcrt_frontend PUBLIC gcrt starlet_gx_gles starlet::host "${SDL2_LIBRARY}")
+     if(GC_PROFILE_GENERATE)
+diff --git a/engine/gekko-recomp/frontend/include/gcrt/frontend.hpp b/engine/gekko-recomp/frontend/include/gcrt/frontend.hpp
+index ee3af19..3ba81b6 100644
+--- a/engine/gekko-recomp/frontend/include/gcrt/frontend.hpp
++++ b/engine/gekko-recomp/frontend/include/gcrt/frontend.hpp
+@@ -44,6 +44,8 @@ struct GameInfo {
+     // GlesLimits::queued_tasks; 0 keeps Starlet's default. Deeper queues ride out slow frames at
+     // the cost of input lag.
+     unsigned queued_tasks = 0;
++    // Open the built-in handheld launcher before booting (overridable by launcher.cfg / --launcher / --no-launcher).
++    bool enable_launcher = false;
+ };
+ 
+ // Command line:
+diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
+index 29d7e49..a30d22f 100644
+--- a/engine/gekko-recomp/frontend/src/frontend.cpp
++++ b/engine/gekko-recomp/frontend/src/frontend.cpp
+@@ -6,6 +6,10 @@
+ #include "gcrt/input.hpp"
+ #include "gcrt/runtime.hpp"
+ #include "gcrt/sampler.hpp"
++#include "controls_cfg.hpp"
++#include "launcher_cfg.hpp"
++#include "launcher_ui.hpp"
++#include "remap_ui.hpp"
+ 
+ #include <SDL.h>
+ #include <GLES3/gl31.h>
+@@ -405,31 +409,11 @@ struct Pads {
+     std::uint64_t start = now_ns();
+ 
+     Controls controls = Controls::standard;
++    ControlsConfig cfg = default_controls_config(false);
++    RemapUi remap;
+ 
+-    // GameCube places on the handheld: A south, B west, X east, Y north, or by the labels; L the left
+-    // shoulder or trigger, R the right trigger, Z the right shoulder; axial stick dead zone of 12%.
+     static starlet::host::GameCubeMapping mapping(bool by_label) {
+-        using starlet::host::bit;
+-        using starlet::host::Input;
+-        starlet::host::GameCubeMapping m;
+-        m.a = bit(by_label ? Input::east : Input::south);
+-        m.b = bit(by_label ? Input::south : Input::west);
+-        m.x = bit(by_label ? Input::north : Input::east);
+-        m.y = bit(by_label ? Input::west : Input::north);
+-        m.start = bit(Input::start);
+-        m.z = bit(Input::right_shoulder);
+-        m.up = bit(Input::dpad_up);
+-        m.down = bit(Input::dpad_down);
+-        m.left = bit(Input::dpad_left);
+-        m.right = bit(Input::dpad_right);
+-        m.l = bit(Input::left_shoulder) | bit(Input::left_trigger);
+-        m.r = bit(Input::right_trigger);
+-        m.trigger_threshold = 24000;
+-        m.trigger_left = {true, true};
+-        m.trigger_right = {true, false};
+-        m.main_stick = {starlet::host::StickResponse::Shape::axial, 3932, false, 32768.f, false, 100};
+-        m.c_stick = m.main_stick;
+-        return m;
++        return default_controls_config(by_label).mapping;
+     }
+     std::unique_ptr<starlet::host::Controllers> controllers;
+     // SDL's controller state changes only when events are pumped (once per field, in the
+@@ -462,15 +446,25 @@ struct Pads {
+         // The menu owns the controllers and keyboard while it is open or draining held buttons.
+         captured = overlay::captured();
+ #endif
+-        const starlet::host::GameCubeMapping layout = mapping(controls == Controls::gamecube_by_label);
++        const starlet::host::Gamepad raw0 = controllers->state(0);
++        if (!captured) {
++            bool saved = false;
++            if (remap.update(raw0, now_ns(), cfg, saved)) captured = true;
++        }
++        const starlet::host::GameCubeMapping layout = cfg.mapping;
+         // PortMaster and the H700 launchers export the handheld's stick count.
+         static const bool no_stick = [] {
+             const char* sticks = std::getenv("ANALOG_STICKS");
+             return sticks && !std::strcmp(sticks, "0");
+         }();
+         for (int port = 0; port < kPorts; ++port) {
+-            starlet::host::Gamepad state = controllers->state(unsigned(port));
+-            if (state.connected && (!state.left_stick_bound || (port == 0 && no_stick))) dpad_as_stick(state);
++            starlet::host::Gamepad state = port == 0 ? raw0 : controllers->state(unsigned(port));
++            if (state.connected) {
++                bool use_dpad_stick = !state.left_stick_bound || (port == 0 && no_stick);
++                if (port == 0 && cfg.dpad_as_stick == DpadStickMode::on) use_dpad_stick = true;
++                else if (port == 0 && cfg.dpad_as_stick == DpadStickMode::off) use_dpad_stick = false;
++                if (use_dpad_stick) dpad_as_stick(state);
++            }
+             PadState& p = sampled[port] = {};
+             p.connected = port == 0 || state.connected;
+             if (p.connected && !captured) {
+@@ -706,6 +700,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
+     bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
+     bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
++    bool open_remap = false;   // --remap: open on-screen button remapper at startup
++    bool force_launcher = false;
++    bool no_launcher = false;
++    bool draw_rate_cli = false;
+     unsigned draw_rate = game.draw_rate;
+     Pads pads;
+     for (int n = 4; n < argc; ++n) {
+@@ -715,6 +713,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+         else if (a == "--capture") capture = value();
+         else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
+         else if (a == "--windowed") windowed = true;
++        else if (a == "--remap") open_remap = true;
++        else if (a == "--launcher") force_launcher = true;
++        else if (a == "--no-launcher") no_launcher = true;
+         else if (a == "--profile") profile = true;
+         else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
+         else if (a == "--profile-gx") { profile = true; profile_gx = true; }
+@@ -732,6 +733,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+             no_draw = true;
+         } else if (a == "--draw-rate") {
+             draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
++            draw_rate_cli = true;
+         } else if (a == "--nav") {
+             std::string error;
+             if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
+@@ -742,6 +744,33 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+         } else fatal("unknown option %s", a.c_str());
+     }
+     if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
++    const bool by_label = (game.controls == Controls::gamecube_by_label);
++    {
++        const char* env_cfg = std::getenv("MKW_CONTROLS_CFG");
++        if (!env_cfg || !*env_cfg) env_cfg = std::getenv("GCRT_CONTROLS_CFG");
++        const std::string cfg_path = (env_cfg && *env_cfg) ? env_cfg : "controls.cfg";
++        std::string warn;
++        if (load_controls_config(cfg_path, by_label, pads.cfg, warn)) {
++            log("Controls: loaded %s: %s\n", cfg_path.c_str(), controls_summary(pads.cfg).c_str());
++            if (!warn.empty()) log("Controls warning: %s\n", warn.c_str());
++        } else {
++            log("Controls: defaults (%s); edit %s or hold Select+L1+R1 to remap\n",
++                controls_summary(pads.cfg).c_str(), cfg_path.c_str());
++        }
++    }
++    LauncherConfig launcher_cfg = default_launcher_config();
++    {
++        const char* env_lcfg = std::getenv("MKW_LAUNCHER_CFG");
++        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
++        std::string lwarn;
++        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, efb=%d, queue=%d, ios_trace=%s)\n",
++                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
++                launcher_cfg.draw_rate, launcher_cfg.efb_height, launcher_cfg.queued_tasks,
++                launcher_cfg.ios_trace ? "on" : "off");
++            if (!lwarn.empty()) log("Launcher warning: %s\n", lwarn.c_str());
++        }
++    }
+     if (pads.navigating)
+         pads.nav.on_exit([profile, capture](int status) {
+             log("nav: plan ended with status %d\n", status);
+@@ -762,6 +791,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     int width = 0, height = 0;
+     SDL_GL_GetDrawableSize(display.window, &width, &height);
+     log("Display: %dx%d\n", width, height);
++
++    const bool use_launcher = (game.enable_launcher || force_launcher) && !no_launcher &&
++                              !open_remap && !pads.navigating && !pads.script.active();
++    if (use_launcher) {
++        pads.open_controllers();
++        LauncherOptions lopts;
++        lopts.title = game.title ? game.title : "Port";
++        lopts.disc_path = disc;
++        lopts.disc_label = game.disc_name ? game.disc_name : "";
++        lopts.by_label = by_label;
++        lopts.force_open = force_launcher;
++        lopts.logger = [](const char* msg) { log("%s", msg); };
++        if (run_launcher(display.window, *pads.controllers, lopts, launcher_cfg, pads.cfg) == LauncherResult::quit) {
++            return 0;
++        }
++    }
++    pads.remap.init(pads.cfg, by_label, open_remap, [](const char* msg) { log("%s", msg); });
++
++    // Apply launcher.cfg settings unless explicitly overridden by environment or CLI.
++    auto env_set = [](const char* k) {
++        const char* v = std::getenv(k);
++        return v && *v;
++    };
++    int efb_height = game.efb_height;
++    unsigned queued_tasks = game.queued_tasks;
++    if (!env_set("MKW_EFB_HEIGHT")) efb_height = launcher_cfg.efb_height;
++    if (!env_set("MKW_QUEUED_TASKS")) queued_tasks = static_cast<unsigned>(std::max(0, launcher_cfg.queued_tasks));
++    if (!draw_rate_cli && !env_set("MKW_DRAW_RATE") && !env_set("TEST_DRAW_RATE"))
++        draw_rate = static_cast<unsigned>(std::max(0, launcher_cfg.draw_rate));
++    if (!env_set("GCRT_IOS_TRACE") && launcher_cfg.ios_trace)
++        setenv("GCRT_IOS_TRACE", "1", 1);
++
+     // The game's code: compiled in, or translated from the disc before the renderer takes
+     // the GL context to its submission thread.
+     Program program = game.program;
+@@ -780,8 +841,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     }
+ 
+     sg::GlesLimits limits;
+-    limits.efb.height = game.efb_height;
+-    if (game.queued_tasks) limits.queued_tasks = game.queued_tasks;
++    limits.efb.height = efb_height;
++    if (queued_tasks) limits.queued_tasks = queued_tasks;
+     limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
+     // Recompiled code writes guest RAM without telling the renderer.
+     limits.direct.stamp_resident_copies = true;
+@@ -797,11 +858,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     // Captures read the presented image back before it is swapped out, on the GL thread.
+     static std::mutex capture_mutex;
+     static std::string capture_path;
+-    renderer.set_swap([&display, &game] {
++    renderer.set_swap([&display, &game, &pads] {
+ #ifdef PORT_HAS_OVERLAY
+         overlay::init(game.title, game.overlay_ready);   // GL_INLINE runs: no submission thread bound the context
+         overlay::frame(display.window);
+ #endif
++        if (pads.remap.is_open()) {
++            int rw = 0, rh = 0;
++            SDL_GL_GetDrawableSize(display.window, &rw, &rh);
++            pads.remap.draw(rw, rh);
++        }
+         std::string path;
+         {
+             std::lock_guard<std::mutex> lock(capture_mutex);
+@@ -823,10 +889,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+         SDL_GL_SwapWindow(display.window);
+     });
+     prepare_programs(renderer, display.window);
+-    static StarletRenderer adapter(renderer, game.efb_height);
++    static StarletRenderer adapter(renderer, efb_height);
+     if (const char* d = std::getenv("GCRT_EFB_DUMP")) adapter.efb_dump = d;
+     StarletOptions gx;
+-    gx.efb_height = game.efb_height;
++    gx.efb_height = efb_height;
+     gx.merge_primitives = true;
+     gx.skip_draws = no_draw;
+     gx.draw_rate = draw_rate;
+diff --git a/engine/starlet/src/ios/CMakeLists.txt b/engine/starlet/src/ios/CMakeLists.txt
+index b65fac8..6383d87 100644
+--- a/engine/starlet/src/ios/CMakeLists.txt
++++ b/engine/starlet/src/ios/CMakeLists.txt
+@@ -4,8 +4,11 @@ add_library(starlet_ios STATIC
+     es.cpp
+     fs.cpp
+     kernel.cpp
++    net_offline.cpp
++    sha.cpp
+     stm.cpp
+-    title.cpp)
++    title.cpp
++    wc24_bootstrap.cpp)
+ add_library(starlet::ios ALIAS starlet_ios)
+ target_include_directories(starlet_ios PUBLIC "${PROJECT_SOURCE_DIR}/include")
+ target_compile_features(starlet_ios PUBLIC cxx_std_17)
+diff --git a/engine/starlet/src/ios/fs.cpp b/engine/starlet/src/ios/fs.cpp
+index 75b67f7..70e7e30 100644
+--- a/engine/starlet/src/ios/fs.cpp
++++ b/engine/starlet/src/ios/fs.cpp
+@@ -6,14 +6,18 @@
+ // and is readable and writable. Interface (ioctl numbers, attribute layout, FS errors) after
+ // WiiBrew's /dev/fs page.
+ #include "starlet/disc/fst.hpp"
++#include "starlet/disc/image.hpp"
+ #include "kernel.hpp"
++#include "wc24_bootstrap.hpp"
+ 
++#include <algorithm>
+ #include <cerrno>
+ #include <cstdio>
+ #include <cstring>
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <stdexcept>
++#include <string_view>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <vector>
+@@ -88,6 +92,28 @@ bool make_dirs(const std::string& path) {
+     return true;
+ }
+ 
++std::string parent_dir(const std::string& path) {
++    const std::size_t slash = path.rfind('/');
++    return slash == std::string::npos ? std::string() : path.substr(0, slash);
++}
++
++int fs_error_logs = 0;
++int fs_info_logs = 0;
++int fs_usage_logs = 0;
++int fs_stats_logs = 0;
++void log_fs_err(const char* op, const std::string& path, std::int32_t rc) {
++    if (fs_error_logs < 64) {
++        ++fs_error_logs;
++        log("IOS: /dev/fs %s %s -> %d (errno %d)\n", op, path.c_str(), rc, errno);
++    }
++}
++void log_fs_info(const char* op, const std::string& path) {
++    if (fs_info_logs < 24) {
++        ++fs_info_logs;
++        log("IOS: /dev/fs %s %s -> 0\n", op, path.c_str());
++    }
++}
++
+ std::int32_t fs_error() {
+     switch (errno) {
+     case ENOENT: case ENOTDIR: return kFsENoent;
+@@ -111,7 +137,11 @@ public:
+         if (!p) return done(kFsEInval);
+         host().before_write(r.arg[0], r.arg[1]);
+         const ssize_t n = pread(fd_, p, r.arg[1], position_);
+-        if (n < 0) return done(fs_error());
++        if (n < 0) {
++            const std::int32_t err = fs_error();
++            log_fs_err("File::read", "", err);
++            return done(err);
++        }
+         position_ += static_cast<std::uint32_t>(n);
+         return done(static_cast<std::int32_t>(n), kFileNs);
+     }
+@@ -120,7 +150,11 @@ public:
+         const std::uint8_t* p = bytes(r.arg[0], r.arg[1]);
+         if (!p) return done(kFsEInval);
+         const ssize_t n = pwrite(fd_, p, r.arg[1], position_);
+-        if (n < 0) return done(fs_error());
++        if (n < 0) {
++            const std::int32_t err = fs_error();
++            log_fs_err("File::write", "", err);
++            return done(err);
++        }
+         position_ += static_cast<std::uint32_t>(n);
+         return done(static_cast<std::int32_t>(n), kFileNs);
+     }
+@@ -129,12 +163,18 @@ public:
+         fstat(fd_, &st);
+         const std::int64_t base = r.arg[1] == 0 ? 0 : r.arg[1] == 1 ? position_ : r.arg[1] == 2 ? st.st_size : -1;
+         const std::int64_t to = base + static_cast<std::int32_t>(r.arg[0]);
+-        if (base < 0 || to < 0 || to > st.st_size) return done(kFsEInval);
++        if (base < 0 || to < 0 || to > st.st_size) {
++            log_fs_err("File::seek", "", kFsEInval);
++            return done(kFsEInval);
++        }
+         position_ = static_cast<std::uint32_t>(to);
+         return done(static_cast<std::int32_t>(position_));
+     }
+     Result ioctl(const Request& r) override {
+-        if (r.arg[0] != 0x0B) return done(kFsEInval);   // GetFileStats: size, position
++        if (r.arg[0] != 0x0B) {
++            log_fs_err("File::ioctl", "", kFsEInval);
++            return done(kFsEInval);   // GetFileStats: size, position
++        }
+         struct stat st {};
+         fstat(fd_, &st);
+         std::uint8_t out[8];
+@@ -193,23 +233,48 @@ public:
+         case 0x02: {   // GetStats
+             std::uint32_t inodes = 0;
+             const std::uint32_t used = static_cast<std::uint32_t>(usage(root, inodes));
+-            const std::uint32_t v[7] = {kCluster, 0x7800 - used, used, 0, 0, 0x4000 - inodes, inodes};
++            const std::uint32_t free_clusters = used < 0x7800u ? 0x7800u - used : 0u;
++            const std::uint32_t free_inodes = inodes < 0x4000u ? 0x4000u - inodes : 0u;
++            const std::uint32_t v[7] = {kCluster, free_clusters, used, 0, 0, free_inodes, inodes};
++            if (fs_stats_logs < 4) {
++                ++fs_stats_logs;
++                log("IOS: /dev/fs GetStats free_c=%u used_c=%u free_i=%u used_i=%u\n",
++                    free_clusters, used, free_inodes, inodes);
++            }
+             std::uint8_t b[28];
+             for (int i = 0; i < 28; ++i) b[i] = std::uint8_t(v[i / 4] >> (24 - 8 * (i % 4)));
+             if (out_size < 28 || !write_guest(out, b, 28)) return done(kFsEInval);
+             return done(kOk);
+         }
+         case 0x03: {   // CreateDirectory
+-            const std::string path = host_path(read_attr(in).path, true);
+-            if (path.empty()) return done(kFsEInval);
+-            return done(mkdir(path.c_str(), 0755) == 0 ? kOk : fs_error(), kFileNs);
++            const std::string nand = read_attr(in).path;
++            const std::string path = host_path(nand, true);
++            if (path.empty()) {
++                log_fs_err("CreateDir(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
++            const std::string parent = parent_dir(path);
++            if (!parent.empty()) make_dirs(parent);
++            if (mkdir(path.c_str(), 0755) == 0) {
++                log_fs_info("CreateDir", nand);
++                return done(kOk, kFileNs);
++            }
++            const std::int32_t rc = fs_error();
++            if (rc != kFsEExist) log_fs_err("CreateDir", nand, rc);
++            return done(rc, kFileNs);
+         }
+         case 0x05: return done(kOk);   // SetAttr
+         case 0x06: {   // GetAttr
+             const std::string nand = nand_at(in), path = host_path(nand);
+             struct stat st {};
+-            if (path.empty()) return done(kFsEInval);
+-            if (stat(path.c_str(), &st) != 0) return done(kFsENoent);
++            if (path.empty()) {
++                log_fs_err("GetAttr(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
++            if (stat(path.c_str(), &st) != 0) {
++                log_fs_err("GetAttr", nand, kFsENoent);
++                return done(kFsENoent);
++            }
+             std::uint8_t b[0x4C] = {};
+             const std::uint32_t owner = 0x1000;
+             const std::uint16_t group = title().group;
+@@ -221,24 +286,52 @@ public:
+             return done(kOk);
+         }
+         case 0x07: {   // Delete
+-            const std::string path = host_path(nand_at(in), true);
+-            if (path.empty()) return done(kFsEInval);
++            const std::string nand = nand_at(in);
++            const std::string path = host_path(nand, true);
++            if (path.empty()) {
++                log_fs_err("Delete(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
+             struct stat st {};
+             if (stat(path.c_str(), &st) != 0) return done(kFsENoent, kFileNs);
+             const int rc = S_ISDIR(st.st_mode) ? remove_tree(path) : unlink(path.c_str());
+-            return done(rc == 0 ? kOk : fs_error(), kFileNs);
++            if (rc == 0) return done(kOk, kFileNs);
++            const std::int32_t err = fs_error();
++            log_fs_err("Delete", nand, err);
++            return done(err, kFileNs);
+         }
+         case 0x08: {   // Rename
+-            const std::string from = host_path(nand_at(in), true), to = host_path(nand_at(in + 64), true);
+-            if (from.empty() || to.empty()) return done(kFsEInval);
+-            return done(std::rename(from.c_str(), to.c_str()) == 0 ? kOk : fs_error(), kFileNs);
++            const std::string from_nand = nand_at(in), to_nand = nand_at(in + 64);
++            const std::string from = host_path(from_nand, true), to = host_path(to_nand, true);
++            if (from.empty() || to.empty()) {
++                log_fs_err("Rename(bad)", from_nand + " -> " + to_nand, kFsEInval);
++                return done(kFsEInval);
++            }
++            if (std::rename(from.c_str(), to.c_str()) == 0) {
++                log_fs_info("Rename", from_nand + " -> " + to_nand);
++                return done(kOk, kFileNs);
++            }
++            const std::int32_t err = fs_error();
++            log_fs_err("Rename", from_nand + " -> " + to_nand, err);
++            return done(err, kFileNs);
+         }
+         case 0x09: {   // CreateFile
+-            const std::string path = host_path(read_attr(in).path, true);
+-            if (path.empty()) return done(kFsEInval);
++            const std::string nand = read_attr(in).path;
++            const std::string path = host_path(nand, true);
++            if (path.empty()) {
++                log_fs_err("CreateFile(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
++            const std::string parent = parent_dir(path);
++            if (!parent.empty()) make_dirs(parent);
+             const int fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+-            if (fd < 0) return done(fs_error(), kFileNs);
++            if (fd < 0) {
++                const std::int32_t err = fs_error();
++                if (err != kFsEExist) log_fs_err("CreateFile", nand, err);
++                return done(err, kFileNs);
++            }
+             ::close(fd);
++            log_fs_info("CreateFile", nand);
+             return done(kOk, kFileNs);
+         }
+         case 0x0A: return done(kOk);   // SetFileVerCtrl
+@@ -252,10 +345,18 @@ public:
+         switch (r.arg[0]) {
+         case 0x04: {   // ReadDirectory: count, or up to in[1] names
+             if (r.in.empty() || r.io.empty()) return done(kFsEInval);
+-            const std::string path = host_path(nand_at(r.in[0].address));
+-            if (path.empty()) return done(kFsEInval);
++            const std::string nand = nand_at(r.in[0].address);
++            const std::string path = host_path(nand);
++            if (path.empty()) {
++                log_fs_err("ReadDir(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
+             DIR* d = opendir(path.c_str());
+-            if (!d) return done(errno == ENOTDIR ? kFsEInval : kFsENoent);
++            if (!d) {
++                const std::int32_t err = errno == ENOTDIR ? kFsEInval : kFsENoent;
++                log_fs_err("ReadDir", nand, err);
++                return done(err);
++            }
+             std::vector<std::string> names;
+             while (dirent* e = readdir(d))
+                 if (std::strcmp(e->d_name, ".") && std::strcmp(e->d_name, "..")) names.push_back(nand_name(e->d_name));
+@@ -275,12 +376,23 @@ public:
+         }
+         case 0x0C: {   // GetUsage: clusters, inodes
+             if (r.in.empty() || r.io.size() < 2) return done(kFsEInval);
+-            const std::string path = host_path(nand_at(r.in[0].address));
++            const std::string nand = nand_at(r.in[0].address);
++            const std::string path = host_path(nand);
+             struct stat st {};
+-            if (path.empty()) return done(kFsEInval);
+-            if (stat(path.c_str(), &st) != 0) return done(kFsENoent);
++            if (path.empty()) {
++                log_fs_err("GetUsage(bad)", nand, kFsEInval);
++                return done(kFsEInval);
++            }
++            if (stat(path.c_str(), &st) != 0) {
++                log_fs_err("GetUsage", nand, kFsENoent);
++                return done(kFsENoent);
++            }
+             std::uint32_t inodes = 0;
+             const std::uint32_t clusters = static_cast<std::uint32_t>(usage(path, inodes));
++            if (fs_usage_logs < 16) {
++                ++fs_usage_logs;
++                log("IOS: /dev/fs GetUsage %s -> c=%u i=%u\n", nand.c_str(), clusters, inodes);
++            }
+             put32(r.io[0], clusters);
+             put32(r.io[1], inodes);
+             return done(kOk);
+@@ -445,10 +557,152 @@ void ensure_file(const std::string& nand, const std::vector<std::uint8_t>& conte
+     }
+ }
+ 
++std::uint32_t u32_be(const std::uint8_t* p) {
++    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
++}
++
++// Extract a file by full path or basename from an uncompressed Wii U8 archive (0x55AA382D).
++bool extract_u8(const std::vector<std::uint8_t>& data, std::string_view target, std::vector<std::uint8_t>& out) {
++    constexpr std::uint64_t kNodeSize = 12;
++    if (data.size() < 0x20 || u32_be(data.data()) != 0x55AA382Du) return false;
++    const std::uint64_t root_off = u32_be(data.data() + 4);
++    const std::uint64_t header_size = u32_be(data.data() + 8);
++    if (root_off > data.size() || kNodeSize > data.size() - root_off || header_size > data.size() - root_off)
++        return false;
++    const std::uint8_t* nodes = data.data() + root_off;
++    const std::uint32_t count = u32_be(nodes + 8);
++    const std::uint64_t table_size = std::uint64_t(count) * kNodeSize;
++    const std::uint64_t meta_end = root_off + header_size;
++    if ((u32_be(nodes) >> 24) != 1 || u32_be(nodes + 4) != 0 || count == 0 || table_size >= header_size)
++        return false;
++    const std::uint64_t str_off = root_off + table_size;
++
++    struct DirFrame {
++        std::string path;
++        std::uint32_t index;
++        std::uint32_t end;
++    };
++    std::vector<DirFrame> stack;
++    for (std::uint32_t i = 0; i < count; ++i) {
++        while (!stack.empty() && i >= stack.back().end) stack.pop_back();
++        if (i != 0 && stack.empty()) return false;
++        const std::uint8_t* node = nodes + std::uint64_t(i) * kNodeSize;
++        const std::uint32_t type_name = u32_be(node);
++        const std::uint32_t type = type_name >> 24;
++        const std::uint64_t name_off = type_name & 0x00FFFFFFu;
++        if (type > 1 || name_off >= meta_end - str_off) return false;
++        const char* name_ptr = reinterpret_cast<const char*>(data.data() + str_off + name_off);
++        const auto* end = static_cast<const char*>(std::memchr(name_ptr, '\0', std::size_t(meta_end - str_off - name_off)));
++        if (!end) return false;
++        const std::string_view name(name_ptr, std::size_t(end - name_ptr));
++        const std::string full = i == 0 ? std::string{} : stack.back().path + std::string(name);
++        const std::uint32_t offset = u32_be(node + 4);
++        const std::uint32_t size = u32_be(node + 8);
++        if (type == 1) {
++            if (size <= i || (i != 0 && (size > stack.back().end || offset != stack.back().index))) return false;
++            stack.push_back({i == 0 ? std::string{} : full + "/", i, size});
++        } else {
++            if (std::uint64_t(offset) > data.size() || size > data.size() - offset) return false;
++            if (full == target || name == target) {
++                out.assign(data.begin() + offset, data.begin() + offset + size);
++                return true;
++            }
++        }
++    }
++    return false;
++}
++
++// Mario Kart Wii initializes its Mii library from /shared2/menu/FaceLib/RFL_Res.dat, which
++// ships on the disc inside /contents/RFLRes01.arc. Seed it into the NAND folder if missing.
++void seed_facelib_resource() {
++    auto* vol = config().volume;
++    if (!vol) return;
++    const std::string target_host = host_path("/shared2/menu/FaceLib/RFL_Res.dat");
++    if (target_host.empty()) return;
++    struct stat st {};
++    if (stat(target_host.c_str(), &st) == 0 && st.st_size > 0) return;
++
++    try {
++        const starlet::disc::FileTable fst(vol->fst(), vol->shift());
++        auto entry_idx = fst.resolve("/contents/RFLRes01.arc");
++        if (!entry_idx) entry_idx = fst.resolve("/files/contents/RFLRes01.arc");
++        if (!entry_idx) return;
++        const auto& e = fst.entry(*entry_idx);
++        if (e.directory || e.length == 0 || e.length > 32u * 1024u * 1024u) return;
++
++        std::vector<std::uint8_t> arc(e.length);
++        vol->read(e.offset, arc.data(), arc.size());
++        std::vector<std::uint8_t> payload;
++        if (!extract_u8(arc, "RFL_Res.dat", payload) || payload.empty()) {
++            log("IOS: /contents/RFLRes01.arc found but RFL_Res.dat could not be extracted\n");
++            return;
++        }
++        const std::string parent = parent_dir(target_host);
++        if (!parent.empty() && !make_dirs(parent)) {
++            log("IOS: cannot create %s for FaceLib seeding\n", parent.c_str());
++            return;
++        }
++        const std::string tmp = target_host + ".tmp";
++        if (std::FILE* f = std::fopen(tmp.c_str(), "wb")) {
++            const bool ok = std::fwrite(payload.data(), 1, payload.size(), f) == payload.size();
++            std::fclose(f);
++            if (ok && std::rename(tmp.c_str(), target_host.c_str()) == 0) {
++                log("IOS: seeded /shared2/menu/FaceLib/RFL_Res.dat (%zu bytes) from disc\n", payload.size());
++            } else {
++                unlink(tmp.c_str());
++                log("IOS: failed writing /shared2/menu/FaceLib/RFL_Res.dat\n");
++            }
++        }
++    } catch (const std::exception& ex) {
++        log("IOS: FaceLib seeding error: %s\n", ex.what());
++    }
++}
++
++// Seed Dolphin's unmodified default WiiConnect24 bootstrap tree (shared2/wc24) if missing.
++void seed_wc24_bootstrap() {
++    std::size_t count = 0;
++    const BootstrapFile* files = wc24_bootstrap_files(count);
++    std::size_t seeded = 0;
++    for (std::size_t i = 0; i < count; ++i) {
++        const auto& bf = files[i];
++        const std::string target_host = host_path(bf.nand_path);
++        if (target_host.empty()) {
++            log("IOS: bad wc24 bootstrap path %s\n", bf.nand_path);
++            continue;
++        }
++        struct stat st {};
++        if (stat(target_host.c_str(), &st) == 0 && st.st_size > 0) continue;
++        const std::string parent = parent_dir(target_host);
++        if (!parent.empty() && !make_dirs(parent)) {
++            log("IOS: cannot create %s for wc24 bootstrap (errno %d)\n", parent.c_str(), errno);
++            continue;
++        }
++        const std::string tmp = target_host + ".tmp";
++        if (std::FILE* f = std::fopen(tmp.c_str(), "wb")) {
++            const bool ok = std::fwrite(bf.data, 1, bf.size, f) == bf.size;
++            std::fclose(f);
++            if (ok && std::rename(tmp.c_str(), target_host.c_str()) == 0) {
++                ++seeded;
++            } else {
++                unlink(tmp.c_str());
++                log("IOS: failed writing %s (errno %d)\n", bf.nand_path, errno);
++            }
++        } else {
++            log("IOS: failed opening %s for wc24 bootstrap (errno %d)\n", tmp.c_str(), errno);
++        }
++    }
++    if (seeded > 0) log("IOS: seeded %zu shared2/wc24 bootstrap files\n", seeded);
++}
++
+ } // namespace
+ 
+ void add_fs(const std::string& nand) {
+     root = nand;
++    fs_error_logs = 0;
++    fs_info_logs = 0;
++    fs_usage_logs = 0;
++    fs_stats_logs = 0;
++    log("IOS: fs init v3 (nand-dirs + wc24)\n");
+     char id[9];
+     std::snprintf(id, sizeof id, "%08x", static_cast<unsigned>(title().id >> 32));
+     title_hi = id;
+@@ -459,8 +713,20 @@ void add_fs(const std::string& nand) {
+         throw std::runtime_error("the NAND folder " + root + " does not exist");
+     if (!make_dirs(root + "/data") || !make_dirs(root + "/tmp") || !make_dirs(root + "/sys"))
+         throw std::runtime_error("cannot create folders in the NAND folder " + root);
++    // Standard Wii NAND skeleton directories queried by SDK NANDCheck via ISFS_GetUsage.
++    for (const char* dir : {"/import", "/meta", "/shared1", "/ticket",
++                            "/title/00010000", "/title/00010001", "/title/00010002",
++                            "/title/00010003", "/title/00010004", "/title/00010005",
++                            "/title/00010006", "/title/00010007", "/title/00010008"}) {
++        if (!make_dirs(root + dir)) log("IOS: failed creating NAND dir %s (errno %d)\n", dir, errno);
++    }
++    const std::string content_dir = "/title/" + title_hi + "/" + title_lo + "/content";
++    if (!make_dirs(root + content_dir))
++        log("IOS: failed creating NAND dir %s (errno %d)\n", content_dir.c_str(), errno);
+     ensure_file("/shared2/sys/SYSCONF", sysconf());
+     ensure_file("/title/00000001/00000002/data/setting.txt", setting_txt());
++    seed_wc24_bootstrap();
++    seed_facelib_resource();
+     add_service("/dev/fs", &fs_service);
+     set_file_service(&file_service);
+ }
+diff --git a/engine/starlet/src/ios/kernel.cpp b/engine/starlet/src/ios/kernel.cpp
+index 5d56537..85025ed 100644
+--- a/engine/starlet/src/ios/kernel.cpp
++++ b/engine/starlet/src/ios/kernel.cpp
+@@ -214,6 +214,8 @@ void start(Host& h, Config c) {
+         add_di();
+         add_stm();
+         add_bluetooth();
++        add_sha();
++        add_net_offline();
+     } catch (...) {
+         stop();
+         throw;
+diff --git a/engine/starlet/src/ios/kernel.hpp b/engine/starlet/src/ios/kernel.hpp
+index adf00b9..ef78b1c 100644
+--- a/engine/starlet/src/ios/kernel.hpp
++++ b/engine/starlet/src/ios/kernel.hpp
+@@ -107,5 +107,7 @@ void add_fs(const std::string& nand);
+ void add_di();
+ void add_stm();
+ void add_bluetooth();
++void add_sha();
++void add_net_offline();
+ 
+ } // namespace starlet::ios

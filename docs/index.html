@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mario Kart Wii — PortMaster (mkw-portmaster)</title>
+  <style>
+    :root {
+      --bg: #0a0f18;
+      --card: #111a28;
+      --border: #23334b;
+      --text: #e8eef7;
+      --muted: #98abc4;
+      --accent: #4aa3ff;
+      --green: #4ed982;
+      --amber: #f2be54;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    main { max-width: 860px; margin: 0 auto; padding: 36px 20px 64px; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 28px; }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(242,190,84,.15);
+      color: var(--amber);
+      border: 1px solid rgba(242,190,84,.4);
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 8px; font-size: clamp(1.8rem, 4vw, 2.5rem); }
+    p.lead { margin: 0 0 18px; color: var(--muted); font-size: 1.05rem; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+    a.btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--card);
+    }
+    a.btn.primary {
+      background: #1b4d86;
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+      margin: 22px 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 1rem; color: var(--accent); }
+    .card p { margin: 0; font-size: .94rem; color: var(--muted); }
+    h2 { margin: 32px 0 12px; font-size: 1.3rem; }
+    ol, ul { padding-left: 20px; }
+    li { margin: 6px 0; }
+    code {
+      background: #182334;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: .92em;
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: .94rem; }
+    th { color: var(--muted); font-weight: 600; }
+    footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: .88rem; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="badge">BETA PRE-RELEASE · v0.1.0-beta.1</div>
+      <h1>Mario Kart Wii for PortMaster</h1>
+      <p class="lead">Native AArch64 static recompilation port powered by <code>gekko-recomp</code> + <code>Starlet</code> for RK3566 / Mali-G52 Linux handhelds (tested on MiniLoong Pocket 1 / dArkOS).</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/squanto00/mkw-portmaster/releases">Download Beta Release (mkw.zip)</a>
+        <a class="btn" href="https://github.com/squanto00/mkw-portmaster">View Source on GitHub</a>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Ahead-of-Time AArch64</h3>
+        <p>Translates your own USA <code>RMCE01</code> disc's <code>main.dol</code> and <code>StaticR.rel</code> directly on-device on first launch (~74 MiB peak RSS). No emulator or JIT at runtime.</p>
+      </div>
+      <div class="card">
+        <h3>Built-in Handheld Launcher</h3>
+        <p>Fullscreen GLES 3.1 menu for launching, button remapping, presets, frame-rate/EFB settings, and live input testing — plus a slot for upcoming Retro Rewind support.</p>
+      </div>
+      <div class="card">
+        <h3>100% Bring-Your-Own-Disc</h3>
+        <p>Licensed GPL-3.0. Zero Nintendo code, keys, assets, or ROMs are hosted or distributed here. Supply your own legally dumped <code>.rvz</code> image.</p>
+      </div>
+    </div>
+
+    <h2>Quick Install (dArkOS / PortMaster)</h2>
+    <ol>
+      <li>Extract <code>Mario Kart Wii.sh</code> and <code>mkw/</code> from <code>mkw.zip</code> into <code>/roms/ports/</code> (or <code>/roms2/ports/</code>).</li>
+      <li>Convert your legally dumped USA (<code>RMCE01</code>) Mario Kart Wii ISO to <strong>RVZ (Zstandard)</strong> in Dolphin.</li>
+      <li>Place it inside <code>ports/mkw/baserom/</code> as <code>disc.rvz</code>.</li>
+      <li>Refresh Ports in EmulationStation and launch <strong>Mario Kart Wii</strong>.</li>
+    </ol>
+
+    <h2>Controls (MiniLoong Pocket 1)</h2>
+    <table>
+      <thead><tr><th>Button</th><th>Action</th></tr></thead>
+      <tbody>
+        <tr><td>Analog Stick / D-Pad</td><td>Steer / Wheelie &amp; Trick (<code>Up</code>)</td></tr>
+        <tr><td><strong>A</strong> / <strong>B</strong></td><td>Accelerate / Brake &amp; Reverse</td></tr>
+        <tr><td><strong>R2</strong> / <strong>L1 or L2</strong> / <strong>R1</strong></td><td>Hop &amp; Drift / Item / Look Back</td></tr>
+        <tr><td><strong>Select + L1 + R1</strong> (0.8s)</td><td>In-game Button Remapper</td></tr>
+        <tr><td><strong>Select + Start</strong></td><td>Quit cleanly and save</td></tr>
+      </tbody>
+    </table>
+
+    <h2>Credits</h2>
+    <p>Built on <a href="https://github.com/kirklandsig/h700-ports">kirklandsig/h700-ports</a>, <a href="https://github.com/Producdevity/gekko-recomp">gekko-recomp</a>, and <a href="https://github.com/Producdevity/starlet">Starlet</a>. Offline IOS behavior and <code>RMCE01</code> layout metadata cross-referenced with <a href="https://github.com/patchzyy/Wiicompiled">WiiCompiled</a>. Default <code>shared2/wc24</code> bootstrap tree from the <a href="https://github.com/dolphin-emu/dolphin">Dolphin Emulator Project</a> (GPL-2.0-or-later). Decompression via <a href="https://github.com/facebook/zstd">zstd</a> (BSD-3-Clause).</p>
+
+    <footer>
+      Licensed under GPL-3.0. Not affiliated with, endorsed by, or associated with Nintendo. Mario Kart Wii is a trademark of Nintendo.
+    </footer>
+  </main>
+</body>
+</html>

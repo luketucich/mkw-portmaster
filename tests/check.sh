@@ -17,7 +17,12 @@ set -eu
 [[ "$ANALOG_STICKS" == 0 && "$SDL_GAMECONTROLLERCONFIG" == *"ANBERNIC-keys,a:b4,b:b3"* ]]
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
-touch launched
+if [[ ! -f launched ]]; then
+    touch launched
+    exit 42
+fi
+[[ "$4" == --launcher ]]
+touch reopened
 MOCK
 chmod +x mkw/mkw
 ! bash "Mario Kart Wii.sh" || exit 1
@@ -31,5 +36,5 @@ echo test >mkw/baserom/other.wia
 grep -q 'Found 2' mkw/log.txt
 mv mkw/baserom/other.wia mkw/baserom/._other.wia
 bash "Mario Kart Wii.sh"
-test -f mkw/launched
+test -f mkw/reopened
 echo "Launcher paths, missing/ambiguous image and region checks OK"

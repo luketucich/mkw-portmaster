@@ -2,7 +2,7 @@
 
 Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw-portmaster) for the stickless [RG SP](https://anbernic.com/products/rg-sp), with BaseOS 1.7.2 and spruceOS 4.7.0. Targets the H700 Cortex-A53, Mali-G31 MP2, 1 GB RAM and 720×480 panel. This fork does not include a game, ROM, save, keys or unlocks.
 
-**Test status** — The [upstream beta](https://github.com/squanto00/mkw-portmaster/releases/tag/v0.1.0-beta.6) has an open graphics crash during license creation on another device. No completed RG SP race has been verified. Menu FPS cannot establish race performance.
+**Test status** — Includes [upstream beta 13](https://github.com/squanto00/mkw-portmaster/releases/tag/v0.1.0-beta.13) fixes for MEM2, texture copies and license detection. No completed RG SP race has been verified. Menu FPS cannot establish race performance.
 
 ## First test
 
@@ -27,7 +27,9 @@ The D-pad sends full steering input. It cannot provide all the angles of a physi
 
 ## Tune and verify
 
-Performance uses a 320×240 internal target with a 30 FPS drawing cap and a 4:3 picture. Hold L1 at launch, open Settings and select **Render Quality → Native** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
+Performance uses a 320×240 internal target with a 30 FPS drawing cap and a 4:3 picture. Hold L1 at launch, open Settings and select **Render Quality → 1x** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
+
+The build also produces a separate ARM64 nsmbw executable using the unmodified H700 sources and BaseOS-compatible toolchain. It requires a US revision 2 disc and its own launcher.
 
 Check a fresh license first. If that succeeds, use the same Time Trial course, bike and inputs for each run. Warm up once for shader compilation, then compare equal stretches of racing. Verify a trick, a wheelie and cancellation, a drift exit, audio and save persistence after a clean exit. Check `mkw/log.txt` before relaunching. The previous session is kept in `mkw/log.prev.txt`. Compare the periodic `perf:` lines for drawn FPS and fields/second, and the `pacing:` lines for stalls. A menu-only run, a clock readout or an emulator smoke test cannot establish playability.
 

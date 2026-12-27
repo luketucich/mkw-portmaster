@@ -101,16 +101,16 @@ ControlsConfig default_controls_config(bool by_label) {
     auto& m = cfg.mapping;
     m.a = bit(by_label ? Input::east : Input::south);
     m.b = bit(by_label ? Input::south : Input::west);
-    m.x = bit(by_label ? Input::north : Input::east);
-    m.y = bit(by_label ? Input::west : Input::north);
+    m.x = bit(by_label ? Input::west : Input::east);
+    m.y = bit(by_label ? Input::north : Input::north);
     m.start = bit(Input::start);
-    m.z = bit(Input::right_shoulder);
+    m.z = bit(Input::right_trigger);
     m.up = bit(Input::dpad_up);
     m.down = bit(Input::dpad_down);
     m.left = bit(Input::dpad_left);
     m.right = bit(Input::dpad_right);
-    m.l = bit(Input::left_shoulder) | bit(Input::left_trigger);
-    m.r = bit(Input::right_trigger);
+    m.l = bit(Input::left_shoulder);
+    m.r = bit(Input::right_shoulder);
     cfg.dpad_as_stick = DpadStickMode::auto_mode;
     cfg.l_analog = AnalogMode::auto_mode;
     cfg.r_analog = AnalogMode::auto_mode;
@@ -130,20 +130,24 @@ void apply_controls_derived(ControlsConfig& cfg) {
     m.main_stick = {starlet::host::StickResponse::Shape::axial, dz, false, 32768.f, false, 100};
     m.c_stick = m.main_stick;
 
-    // RG SP: L2/R2 are digital buttons presented as axes by SDL. Never also
-    // feed those axes to the brake/drift triggers in full (digital) mode.
-    if (cfg.l_analog == AnalogMode::full) m.trigger_left = {false, true};
-    else if (cfg.l_analog == AnalogMode::axis) m.trigger_left = {true, false};
-    else m.trigger_left = {true, true};
+    if (cfg.l_analog == AnalogMode::full) {
+        m.trigger_left = {false, true};
+    } else if (cfg.l_analog == AnalogMode::axis) {
+        m.trigger_left = {true, false};
+    } else {
+        const bool axis_l = (m.l & bit(Input::left_trigger)) != 0;
+        m.trigger_left = {axis_l, true};
+    }
 
     if (cfg.r_analog == AnalogMode::full) {
         m.trigger_right = {false, true};
     } else if (cfg.r_analog == AnalogMode::axis) {
         m.trigger_right = {true, false};
     } else {
-        // Default keeps R2 analog-axis only, while any non-R2 bind also pulls analog R to 255.
+        // Default reads R2 axis only when R2 is bound to R, and pulls analog R to 255 for any non-R2 bind.
+        const bool axis_r = (m.r & bit(Input::right_trigger)) != 0;
         const bool non_axis_r = (m.r & ~bit(Input::right_trigger)) != 0;
-        m.trigger_right = {true, non_axis_r};
+        m.trigger_right = {axis_r, non_axis_r};
     }
 }
 

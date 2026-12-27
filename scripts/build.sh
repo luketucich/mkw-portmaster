@@ -23,17 +23,6 @@ else
   echo "Using existing checkout at $SRC"
 fi
 
-if git -C "$SRC" apply --check "$ROOT/patches/h700-ports.patch" 2>/dev/null; then
-  git -C "$SRC" apply "$ROOT/patches/h700-ports.patch"
-else
-  echo "Patch already applied (or tree modified); verifying reverse check..."
-  git -C "$SRC" apply --reverse --check "$ROOT/patches/h700-ports.patch"
-fi
-
-test "$(git -C "$SRC" rev-parse HEAD)" = "$H700_COMMIT"
-cp -r "$ROOT/overlay/"* "$SRC/"
-bash "$ROOT/tests/check.sh" "$SRC"
-
 if [ ! -d "$SYSROOT" ]; then
   (cd "$SRC" && bash engine/sysroot.sh "$SYSROOT")
 fi
@@ -48,6 +37,38 @@ if ! "$GC_CLANG" --no-default-config -x c -c /dev/null -o /dev/null >/dev/null 2
   sed 's/--no-default-config //g' "$toolchain" > "$WORK/rgsp.cmake"
   toolchain="$WORK/rgsp.cmake"
 fi
+
+# Build the platformer from the pristine pinned engine. Never reuse Kart's
+# controller mappings, EFB defaults or GX changes for sideways Wii Remote input.
+test "$(git -C "$SRC" rev-parse HEAD)" = "$H700_COMMIT"
+CLEAN="$WORK/vanilla"
+mkdir -p "$CLEAN"
+git -C "$SRC" archive "$H700_COMMIT" engine nsmbw | tar -x -C "$CLEAN"
+cp -R "$SRC/engine/starlet/third_party/zstd/." "$CLEAN/engine/starlet/third_party/zstd/"
+cmake -S "$CLEAN/nsmbw/src" -B "$WORK/nsmbw-rgsp" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+  -DGC_SYSROOT="$SYSROOT" \
+  -DGC_CLANG="$GC_CLANG" \
+  -DGC_CLANGXX="$GC_CLANGXX" \
+  -DGC_LLD="$GC_LLD" \
+  -DGEKKO_DIR="$CLEAN/engine/gekko-recomp" \
+  -DGC_STARLET_DIR="$CLEAN/engine/starlet"
+
+cmake --build "$WORK/nsmbw-rgsp" --target nsmbw
+
+aarch64-linux-gnu-strip --strip-unneeded -o "$DIST/nsmbw" "$WORK/nsmbw-rgsp/nsmbw"
+
+if git -C "$SRC" apply --check "$ROOT/patches/h700-ports.patch" 2>/dev/null; then
+  git -C "$SRC" apply "$ROOT/patches/h700-ports.patch"
+else
+  echo "Patch already applied (or tree modified); verifying reverse check..."
+  git -C "$SRC" apply --reverse --check "$ROOT/patches/h700-ports.patch"
+fi
+
+test "$(git -C "$SRC" rev-parse HEAD)" = "$H700_COMMIT"
+cp -r "$ROOT/overlay/"* "$SRC/"
+bash "$ROOT/tests/check.sh" "$SRC"
 
 cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \

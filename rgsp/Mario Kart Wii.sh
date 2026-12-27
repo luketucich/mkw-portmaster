@@ -34,4 +34,11 @@ if [ "$(dd if="$disc" bs=1 skip=88 count=6 2>/dev/null)" != RMCE01 ]; then
 fi
 
 # Use the full path for the title. Keep saves and cache outside the system partition.
-exec "$GAMEDIR/mkw" "$GAMEDIR/$disc" "$GAMEDIR/saves" "$GAMEDIR/cache"
+set -- "$GAMEDIR/$disc" "$GAMEDIR/saves" "$GAMEDIR/cache"
+# Only the in-game remapper's explicit return command reopens the launcher.
+while true; do
+  status=0
+  "$GAMEDIR/mkw" "$@" || status=$?
+  if (( status != 42 )); then exit "$status"; fi
+  set -- "$GAMEDIR/$disc" "$GAMEDIR/saves" "$GAMEDIR/cache" --launcher
+done

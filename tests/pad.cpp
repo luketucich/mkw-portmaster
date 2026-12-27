@@ -15,12 +15,12 @@ int main(int argc, char** argv) {
     std::string warning;
     assert(gcrt::load_launcher_config("rgsp/mkw/launcher.cfg", launcher, warning));
     assert(warning.empty() && launcher.draw_rate == 30 && !launcher.show_launcher && launcher.efb_height == 480);
-    assert(launcher.half_resolution);
-    launcher.half_resolution = false;
+    assert(launcher.render_scale == 50 && !launcher.show_fps && !launcher.copy_sync && !launcher.copy_diag);
+    launcher.render_scale = 100;
     assert(gcrt::save_launcher_config(argv[1], launcher, warning));
     gcrt::LauncherConfig restored;
     assert(gcrt::load_launcher_config(argv[1], restored, warning));
-    assert(warning.empty() && !restored.half_resolution && restored.draw_rate == 30);
+    assert(warning.empty() && restored.render_scale == 100 && restored.draw_rate == 30);
     assert(gcrt::load_controls_config("rgsp/mkw/controls.cfg", true, cfg, warning));
     assert(warning.empty() && cfg.dpad_as_stick == gcrt::DpadStickMode::on);
     auto sample = [&](unsigned buttons, int l2=0, int r2=0) {
@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
     assert(sample(bit(Input::north)).buttons == gc::z);
     auto d = sample(bit(Input::back) | bit(Input::dpad_left));
     assert(d.buttons == gc::left && !d.stick_x);
+    assert(sample(bit(Input::back) | bit(Input::dpad_down)).buttons == gc::down);
     assert(!sample(0).stick_x);
     Gamepad p{};
     p.connected = true;

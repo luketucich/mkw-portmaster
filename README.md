@@ -10,6 +10,8 @@ Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw
 2. Put one US Mario Kart Wii disc dump (RMCE01, RVZ with Zstandard compression) into `Roms/ports/mkw/baserom/`. The launcher checks the region. First boot compiles the game on the handheld. Leave the lid open.
 3. Open **Ports → Mario Kart Wii**. The game uses its own save system. Wait for any save to finish before exiting. Back up `mkw/saves` before an upgrade. Do not assume closing the lid creates a save state.
 
+The optional four-game shelf offers a single-launch frame-rate test. On Kart, press **X → A**. A marker in `/tmp/rgsp-60-once` requests the automatic 60 FPS target and live counter. The launcher consumes the marker, leaving your usual cap untouched. Judge it during a race.
+
 | Input | Default action |
 | --- | --- |
 | D-pad | Steer or navigate |

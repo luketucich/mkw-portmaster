@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta pre-release (`v0.1.0-beta.5`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. In-race performance and the license-creation crash are actively being diagnosed on hardware.
+> **Status: Beta pre-release (`v0.1.0-beta.6`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. In-race performance and the license-creation crash are actively being diagnosed on hardware.
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `RMCE01`)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -36,6 +36,8 @@ A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `R
 4. Refresh your Ports list in EmulationStation and launch **Mario Kart Wii**.
 
 First launch takes ~25–60 s while `main.dol` and `StaticR.rel` translate into `ports/mkw/cache/`. Subsequent launches skip translation.
+
+> **Want EmulationStation / PortMaster metadata or cover art?** The release zip intentionally omits metadata files; see [`metadata_instructions.md`](metadata_instructions.md) to add `gameinfo.xml`, `port.json`, and your own cover art.
 
 ---
 

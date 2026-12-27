@@ -67,6 +67,13 @@ cp "$ROOT/packaging/mkw/baserom/put-disc-rvz-here.txt" "$STAGE/mkw/baserom/"
 git -C "$ROOT" rev-parse HEAD > "$STAGE/mkw/build.txt"
 aarch64-linux-gnu-strip --strip-unneeded -o "$STAGE/mkw/mkw" "$BUILD/mkw"
 aarch64-linux-gnu-readelf -d "$STAGE/mkw/mkw" | grep NEEDED
+# Check the binary being shipped, including all versioned libc and libm imports.
+max_glibc=$(aarch64-linux-gnu-readelf -V "$STAGE/mkw/mkw" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+echo "Required libc: $max_glibc"
+if [ "$(printf '%s\n' "$max_glibc" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+  echo "RG SP BaseOS supports glibc up to 2.35. Use the Ubuntu 22.04 cross toolchain." >&2
+  exit 1
+fi
 chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw"
 
 OUT="$DIST/mkw.zip"

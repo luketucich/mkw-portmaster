@@ -110,6 +110,6 @@ Big thanks to:
 - **patchzyy** — [`WiiCompiled`](https://github.com/patchzyy/Wiicompiled) (`RMCE01` layout & offline IOS reference)
 - **Dolphin Emulator Project** — default `Data/Sys/Wii/shared2/wc24` bootstrap tree (`GPL-2.0-or-later`)
 - **Meta / Facebook** — [`zstd`](https://github.com/facebook/zstd) (`BSD-3-Clause`)
-- **ZestyRoachArt** — cover art inspiration: [Mario Kart Wii custom cover on DeviantArt](https://www.deviantart.com/zestyroachart/art/Mario-Kart-Wii-custom-cover-984524776)
+- **ZestyRoachArt** - cover art, Mario Kart Wii custom cover on DeviantArt at [https://www.deviantart.com/zestyroachart/art/Mario-Kart-Wii-custom-cover-984524776}, edited to add the PortMaster wordmark
 
 Not affiliated with, endorsed by, or associated with Nintendo. Mario Kart Wii is a trademark of Nintendo.

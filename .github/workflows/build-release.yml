@@ -47,7 +47,11 @@ jobs:
           unzip -p dist/mkw.zip mkw/mkw > work/test-mkw
           chmod +x work/test-mkw
           code=0
-          qemu-aarch64 -L "$root" -E LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu work/test-mkw 2>work/usage || code=$?
+          # The cross package puts the loader in lib/, the link sysroot in lib/aarch64-linux-gnu/.
+          test -f /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1
+          qemu-aarch64 -cpu cortex-a53 -L /usr/aarch64-linux-gnu \
+            -E LD_LIBRARY_PATH="$root/usr/lib/aarch64-linux-gnu" -E LD_BIND_NOW=1 \
+            work/test-mkw 2>work/usage || code=$?
           cat work/usage
           test "$code" = 2
           grep -q '^usage: .* DISC SAVES SHADER_CACHE' work/usage

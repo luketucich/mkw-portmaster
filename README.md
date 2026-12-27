@@ -1,3 +1,47 @@
+# Mario Kart Wii for Anbernic RG SP (2026)
+
+Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw-portmaster) for the stickless [RG SP](https://anbernic.com/products/rg-sp), with BaseOS 1.7.2 and spruceOS 4.7.0. Targets the H700 Cortex-A53, Mali-G31 MP2, 1 GB RAM and 720×480 panel. This fork does not include a game, ROM, save, keys or unlocks.
+
+**Test status** — The [upstream beta](https://github.com/squanto00/mkw-portmaster/releases/tag/v0.1.0-beta.6) has an open graphics crash during license creation on another device. No completed RG SP race has been verified. Menu FPS cannot establish race performance.
+
+## First test
+
+1. Extract the RG SP build artifact’s inner `mkw.zip` into `Roms/ports` on TF2. Keep the launcher next to its `mkw` directory. For an update, back up the whole existing directory first, including saves and settings.
+2. Put one US Mario Kart Wii disc dump (RMCE01, RVZ with Zstandard compression) into `Roms/ports/mkw/baserom/`. The launcher checks the region. First boot compiles the game on the handheld. Leave the lid open.
+3. Open **Ports → Mario Kart Wii**. The game uses its own save system. Wait for any save to finish before exiting. Back up `mkw/saves` before an upgrade. Do not assume closing the lid creates a save state.
+
+| Input | Default action |
+| --- | --- |
+| D-pad | Steer or navigate |
+| A / B | Accelerate / brake |
+| R1 / L1 | Drift / item |
+| L2 or Y / R2 | Wheelie or upward trick / cancel wheelie or downward trick |
+| X | Look back |
+| Hold Select + D-pad | Original GameCube D-pad for directional tricks |
+| Start | Pause |
+| Select + Start | Request exit during gameplay |
+| Hold L1 while launching | Open settings |
+| Hold Select + L1 + R1 in game | Remap buttons |
+
+The D-pad sends full steering input. It cannot provide all the angles of a physical analog stick. Use Manual drift. Original progression applies to Funky Kong and the Flame Runner.
+
+## Tune and verify
+
+Performance uses a 320×240 internal target with a 30 FPS drawing cap and a 4:3 picture. Hold L1 at launch, open Settings and select **Render Quality → Native** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
+
+Check a fresh license first. If that succeeds, use the same Time Trial course, bike and inputs for each run. Warm up once for shader compilation, then compare equal stretches of racing. Verify a trick, a wheelie and cancellation, a drift exit, audio and save persistence after a clean exit. Check `mkw/log.txt` before relaunching. The previous session is kept in `mkw/log.prev.txt`. Compare the periodic `perf:` lines for drawn FPS and fields/second, and the `pacing:` lines for stalls. A menu-only run, a clock readout or an emulator smoke test cannot establish playability.
+
+## Build
+
+Use the manual [build workflow](https://github.com/luketucich/mkw-portmaster/actions/workflows/build-release.yml) with the release tag **blank** for an artifact only. The workflow uses the Ubuntu 22.04 ARM64 cross libraries to match BaseOS glibc 2.35. It checks control translation, saved settings, launcher paths, ARM64 compilation, runtime symbol versions, and startup under QEMU with stub graphics libraries. The QEMU test stops at the usage message. It has no game or physical display.
+
+The pinned H700 engine lives under `work/h700-ports` after the first build. Run `bash tests/check.sh` for host tests there. Package inputs are allowlisted in `scripts/build.sh`. Never add personal game data or logs to Git.
+
+---
+
+<details>
+<summary>Original MiniLoong documentation and credits (different build and controls)</summary>
+
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
 > **Status: Beta pre-release (`v0.1.0-beta.6`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. In-race performance and the license-creation crash are actively being diagnosed on hardware.
@@ -115,3 +159,5 @@ Big thanks to:
 - **ZestyRoachArt** - cover art, Mario Kart Wii custom cover on DeviantArt at [_https://www.deviantart.com/zestyroachart/art/Mario-Kart-Wii-custom-cover-984524776_], edited to add the PortMaster wordmark
 
 Not affiliated with, endorsed by, or associated with Nintendo. Mario Kart Wii is a trademark of Nintendo.
+
+</details>

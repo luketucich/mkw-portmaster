@@ -62,6 +62,15 @@ std::string format_labels(std::uint32_t mask) {
     return out.empty() ? "NONE" : out;
 }
 
+std::string make_hint(const MenuNav& nav) {
+    std::string h = short_bind_label(nav.confirm) + ":BIND "
+                  + short_bind_label(nav.clear) + ":CLR "
+                  + short_bind_label(nav.save) + ":SAVE "
+                  + short_bind_label(nav.back) + ":BACK";
+    if (h.size() > 40) h.resize(40);
+    return h;
+}
+
 // Compact 5x7 uppercase ASCII bitmap font (bit 4 = left column, bit 0 = right column).
 std::array<std::uint8_t, 7> glyph(char c) {
     if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
@@ -135,6 +144,7 @@ struct DrawSnapshot {
     bool wait_release = false;
     std::string rows[kTotalRows];
     std::string status;
+    std::string hint;
 };
 
 struct RuntimeState {
@@ -143,6 +153,7 @@ struct RuntimeState {
     std::atomic<bool> open{false};
 
     ControlsConfig draft{};
+    std::string hint = "A:BIND Y:CLR ST:SAVE B:CANCEL";
     bool by_label = true;
     RemapUi::Logger logger;
 
@@ -182,6 +193,7 @@ void rebuild_snapshot_locked() {
     s.binding = g_state.binding;
     s.wait_release = g_state.bind_wait_release;
     s.status = g_state.status;
+    s.hint = g_state.hint;
     for (int i = 0; i < kButtonRows; ++i) {
         s.rows[i] = format_labels(button_slot(g_state.draft.mapping, i));
     }
@@ -300,6 +312,7 @@ bool ensure_gl() {
 void RemapUi::init(const ControlsConfig& active, bool by_label, bool open_on_start, Logger logger) {
     std::lock_guard<std::mutex> lock(g_state.mu);
     g_state.draft = active;
+    g_state.hint = make_hint(menu_nav_from_config(active));
     g_state.by_label = by_label;
     g_state.logger = std::move(logger);
     g_state.binding = false;
@@ -327,6 +340,7 @@ bool RemapUi::is_open() const {
 bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfig& active_cfg, bool& saved_out) {
     saved_out = false;
     const std::uint32_t mask = raw_mask(raw_pad, active_cfg.trigger_threshold);
+    const MenuNav nav = menu_nav_from_config(active_cfg);
     std::lock_guard<std::mutex> lock(g_state.mu);
 
     if (!g_state.open.load(std::memory_order_relaxed)) {
@@ -345,6 +359,7 @@ bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfi
             } else if (now_ns - g_state.combo_start_ns >= kComboHoldNs) {
                 g_state.combo_active = false;
                 g_state.draft = active_cfg;
+                g_state.hint = make_hint(nav);
                 g_state.binding = false;
                 g_state.bind_wait_release = false;
                 g_state.wait_open_release = true;
@@ -413,8 +428,8 @@ bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfi
         return true;
     }
 
-    // Navigation repeat for D-pad up/down.
-    const int dir = (mask & bit(Input::dpad_down) ? 1 : 0) - (mask & bit(Input::dpad_up) ? 1 : 0);
+    // Navigation repeat for mapped Up/Down buttons.
+    const int dir = ((mask & nav.down) ? 1 : 0) - ((mask & nav.up) ? 1 : 0);
     if (dir != 0) {
         if (dir != g_state.repeat_dir) {
             g_state.repeat_dir = dir;
@@ -445,6 +460,7 @@ bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfi
         }
         g_state.draft.loaded_from_file = true;
         active_cfg = g_state.draft;
+        g_state.hint = make_hint(menu_nav_from_config(active_cfg));
         saved_out = true;
         g_state.open.store(false, std::memory_order_relaxed);
         g_state.drain_close_release = true;
@@ -452,19 +468,19 @@ bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfi
     };
 
     const int sel = g_state.snap.selected;
-    if (pressed & bit(Input::start)) {
+    if (pressed & nav.save) {
         save_and_close();
-    } else if (pressed & bit(Input::south)) {
+    } else if (pressed & nav.back) {
         g_state.open.store(false, std::memory_order_relaxed);
         g_state.drain_close_release = true;
         emit_log("Controls: cancelled remap without saving\n");
-    } else if (sel == kRowDpadStick && (pressed & (bit(Input::dpad_left) | bit(Input::dpad_right)))) {
-        cycle_dpad((pressed & bit(Input::dpad_right)) ? 1 : -1);
-    } else if (sel < kButtonRows && (pressed & bit(Input::west))) {
+    } else if (sel == kRowDpadStick && (pressed & (nav.left | nav.right))) {
+        cycle_dpad((pressed & nav.right) ? 1 : -1);
+    } else if (sel < kButtonRows && (pressed & nav.clear)) {
         button_slot(g_state.draft.mapping, sel) = 0;
         g_state.status = std::string(kRowNames[sel]) + " CLEARED";
         g_state.status_until_ns = now_ns + 1200000000ull;
-    } else if (pressed & bit(Input::east)) {
+    } else if (pressed & nav.confirm) {
         if (sel < kButtonRows) {
             g_state.binding = true;
             g_state.bind_wait_release = true;
@@ -550,7 +566,7 @@ void RemapUi::draw(int width, int height) {
 
         // Header.
         push_text(verts, tx, ty, scale, "MKW BUTTON REMAP (CONTROLS.CFG)", {0.45f, 0.80f, 1.0f, 1.0f});
-        push_text(verts, tx, ty + row_h, scale, "A:BIND Y:CLEAR START:SAVE B:CANCEL", {0.72f, 0.78f, 0.86f, 1.0f});
+        push_text(verts, tx, ty + row_h, scale, snap.hint, {0.72f, 0.78f, 0.86f, 1.0f});
 
         // Rows.
         for (int i = 0; i < kTotalRows; ++i) {

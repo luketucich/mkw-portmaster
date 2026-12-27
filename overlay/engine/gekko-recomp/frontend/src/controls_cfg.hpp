@@ -61,4 +61,20 @@ bool save_controls_config(const std::string& path, const ControlsConfig& cfg, st
 std::uint32_t& button_slot(starlet::host::GameCubeMapping& m, int index);
 std::uint32_t button_slot(const starlet::host::GameCubeMapping& m, int index);
 
+// Logical menu actions derived from the active ControlsConfig (with safe fallbacks when unbound).
+struct MenuNav {
+    std::uint32_t confirm = 0;
+    std::uint32_t back = 0;
+    std::uint32_t clear = 0;
+    std::uint32_t save = 0;
+    std::uint32_t up = 0;
+    std::uint32_t down = 0;
+    std::uint32_t left = 0;
+    std::uint32_t right = 0;
+};
+
+MenuNav menu_nav_from_config(const ControlsConfig& cfg);
+const char* short_input_label(starlet::host::Input input);
+std::string short_bind_label(std::uint32_t mask);
+
 } // namespace gcrt

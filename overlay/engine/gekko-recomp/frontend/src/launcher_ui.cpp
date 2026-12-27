@@ -128,15 +128,23 @@ std::uint32_t raw_mask(const Gamepad& pad, std::int16_t threshold) {
     return m;
 }
 
-void merge_keyboard_nav(std::uint32_t& mask) {
+struct KbNav {
+    bool up = false, down = false, left = false, right = false;
+    bool confirm = false, back = false, clear = false;
+    bool any() const { return up || down || left || right || confirm || back || clear; }
+};
+
+KbNav read_kb_nav() {
     const Uint8* k = SDL_GetKeyboardState(nullptr);
-    if (k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W]) mask |= bit(Input::dpad_up);
-    if (k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S]) mask |= bit(Input::dpad_down);
-    if (k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A]) mask |= bit(Input::dpad_left);
-    if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D]) mask |= bit(Input::dpad_right);
-    if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_Z]) mask |= bit(Input::east);
-    if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_X]) mask |= bit(Input::south);
-    if (k[SDL_SCANCODE_BACKSPACE] || k[SDL_SCANCODE_C]) mask |= bit(Input::west);
+    KbNav kb;
+    kb.up = k[SDL_SCANCODE_UP] || k[SDL_SCANCODE_W];
+    kb.down = k[SDL_SCANCODE_DOWN] || k[SDL_SCANCODE_S];
+    kb.left = k[SDL_SCANCODE_LEFT] || k[SDL_SCANCODE_A];
+    kb.right = k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_D];
+    kb.confirm = k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_Z];
+    kb.back = k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_X];
+    kb.clear = k[SDL_SCANCODE_BACKSPACE] || k[SDL_SCANCODE_C];
+    return kb;
 }
 
 void apply_comfort_preset(ControlsConfig& cfg, bool by_label) {
@@ -196,7 +204,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
     bool test_hold_active = false;
     std::uint64_t test_hold_start = 0;
 
-    std::uint32_t prev_mask = boot_mask;
+    std::uint32_t prev_pad_bits = boot_mask;
+    KbNav prev_kb{};
     bool wait_initial_release = (boot_mask != 0);
     int repeat_dir = 0;
     std::uint64_t repeat_next_ns = 0;
@@ -212,9 +221,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 if (ev.type == SDL_QUIT) return;
             }
             controllers.update();
-            std::uint32_t m = raw_mask(controllers.state(0), controls_cfg.trigger_threshold);
-            merge_keyboard_nav(m);
-            if (m == 0) return;
+            const std::uint32_t m = raw_mask(controllers.state(0), controls_cfg.trigger_threshold);
+            if (m == 0 && !read_kb_nav().any()) return;
             SDL_Delay(16);
         }
     };
@@ -237,16 +245,32 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
         controllers.update();
         const Gamepad raw_pad = controllers.state(0);
         const std::uint32_t pad_bits = raw_mask(raw_pad, controls_cfg.trigger_threshold);
-        std::uint32_t nav_bits = pad_bits;
-        if (!(screen == Screen::controls && binding) && screen != Screen::input_test) {
-            merge_keyboard_nav(nav_bits);
-        }
+        const KbNav kb = read_kb_nav();
+        const bool kb_enabled = !(screen == Screen::controls && binding) && screen != Screen::input_test;
+
         if (wait_initial_release) {
-            if (nav_bits == 0) wait_initial_release = false;
-            prev_mask = nav_bits;
+            if (pad_bits == 0 && (!kb_enabled || !kb.any())) wait_initial_release = false;
+            prev_pad_bits = pad_bits;
+            prev_kb = kb;
         }
-        const std::uint32_t pressed = wait_initial_release ? 0u : (nav_bits & ~prev_mask);
-        prev_mask = nav_bits;
+        const std::uint32_t pad_pressed = wait_initial_release ? 0u : (pad_bits & ~prev_pad_bits);
+        prev_pad_bits = pad_bits;
+
+        const MenuNav nav = menu_nav_from_config(controls_cfg);
+        const bool held_up = ((pad_bits & nav.up) != 0) || (kb_enabled && kb.up);
+        const bool held_down = ((pad_bits & nav.down) != 0) || (kb_enabled && kb.down);
+        const bool press_confirm = !wait_initial_release &&
+            (((pad_pressed & nav.confirm) != 0) || (kb_enabled && kb.confirm && !prev_kb.confirm));
+        const bool press_back = !wait_initial_release &&
+            (((pad_pressed & nav.back) != 0) || (kb_enabled && kb.back && !prev_kb.back));
+        const bool press_clear = !wait_initial_release &&
+            (((pad_pressed & nav.clear) != 0) || (kb_enabled && kb.clear && !prev_kb.clear));
+        const bool press_save = !wait_initial_release && ((pad_pressed & nav.save) != 0);
+        const bool press_left = !wait_initial_release &&
+            (((pad_pressed & nav.left) != 0) || (kb_enabled && kb.left && !prev_kb.left));
+        const bool press_right = !wait_initial_release &&
+            (((pad_pressed & nav.right) != 0) || (kb_enabled && kb.right && !prev_kb.right));
+        prev_kb = kb;
 
         if (status_until_ns && now >= status_until_ns) {
             status.clear();
@@ -255,7 +279,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
 
         // Update input & menu logic.
         if (screen == Screen::home) {
-            const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+            const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
             if (dir != 0 && !wait_initial_release) {
                 if (dir != repeat_dir) {
                     repeat_dir = dir;
@@ -268,7 +292,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else {
                 repeat_dir = 0;
             }
-            if (pressed & bit(Input::east)) {
+            if (press_confirm) {
                 if (home_sel == kHomePlay) {
                     result = LauncherResult::play;
                     running = false;
@@ -298,7 +322,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     result = LauncherResult::quit;
                     running = false;
                 }
-            } else if (pressed & bit(Input::start)) {
+            } else if (press_save) {
                 result = LauncherResult::play;
                 running = false;
             }
@@ -313,9 +337,9 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 } else if (now >= bind_deadline_ns) {
                     binding = false;
                     set_status("BIND CANCELLED", now, 1500000000ull);
-                } else if (pressed != 0) {
+                } else if (pad_pressed != 0) {
                     for (unsigned i = 0; i <= unsigned(Input::right_trigger); ++i) {
-                        if ((pressed & (1u << i)) == 0) continue;
+                        if ((pad_pressed & (1u << i)) == 0) continue;
                         button_slot(ctrl_draft.mapping, ctrl_sel) = (1u << i);
                         binding = false;
                         set_status(std::string("BOUND ") + input_label(Input(i)), now, 1500000000ull);
@@ -323,7 +347,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     }
                 }
             } else {
-                const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+                const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
                 if (dir != 0 && !wait_initial_release) {
                     if (dir != repeat_dir) {
                         repeat_dir = dir;
@@ -350,17 +374,17 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     say("Controls: saved " + controls_cfg.path + ": " + controls_summary(controls_cfg) + "\n");
                     screen = Screen::home;
                     wait_initial_release = true;
-                    set_status("CONTROLS SAVED", now, 1800000000ull);
+                    set_status("CONTROLS SAVED (GAME & MENUS)", now, 2000000000ull);
                 };
 
-                const int lr = ((pressed & bit(Input::dpad_right)) ? 1 : 0) - ((pressed & bit(Input::dpad_left)) ? 1 : 0);
-                if (pressed & bit(Input::south)) {
+                const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
+                if (press_back) {
                     screen = Screen::home;
                     wait_initial_release = true;
                     status.clear();
-                } else if (pressed & bit(Input::start)) {
+                } else if (press_save) {
                     save_ctrl();
-                } else if (ctrl_sel < kCtrlButtons && (pressed & bit(Input::west))) {
+                } else if (ctrl_sel < kCtrlButtons && press_clear) {
                     button_slot(ctrl_draft.mapping, ctrl_sel) = 0;
                     set_status(std::string(kCtrlNames[ctrl_sel]) + " CLEARED", now, 1200000000ull);
                 } else if (lr != 0) {
@@ -376,7 +400,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                         int v = (int(ctrl_draft.r_analog) + lr + 3) % 3;
                         ctrl_draft.r_analog = AnalogMode(v);
                     }
-                } else if (pressed & bit(Input::east)) {
+                } else if (press_confirm) {
                     if (ctrl_sel < kCtrlButtons) {
                         binding = true;
                         bind_wait_release = true;
@@ -410,7 +434,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 }
             }
         } else if (screen == Screen::settings) {
-            const int dir = (nav_bits & bit(Input::dpad_down) ? 1 : 0) - (nav_bits & bit(Input::dpad_up) ? 1 : 0);
+            const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
             if (dir != 0 && !wait_initial_release) {
                 if (dir != repeat_dir) {
                     repeat_dir = dir;
@@ -423,7 +447,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else {
                 repeat_dir = 0;
             }
-            const int lr = ((pressed & bit(Input::dpad_right)) ? 1 : 0) - ((pressed & bit(Input::dpad_left)) ? 1 : 0);
+            const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
             auto cycle_setting = [&](int row, int step) {
                 if (row == kSetDrawRate) set_draft.draw_rate = (set_draft.draw_rate == 30) ? 0 : 30;
                 else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
@@ -444,15 +468,15 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 wait_initial_release = true;
                 set_status("SETTINGS SAVED", now, 1800000000ull);
             };
-            if (pressed & bit(Input::south)) {
+            if (press_back) {
                 screen = Screen::home;
                 wait_initial_release = true;
                 status.clear();
-            } else if (pressed & bit(Input::start)) {
+            } else if (press_save) {
                 save_settings();
             } else if (lr != 0 && set_sel < kSetSave) {
                 cycle_setting(set_sel, lr);
-            } else if (pressed & bit(Input::east)) {
+            } else if (press_confirm) {
                 if (set_sel < kSetSave) cycle_setting(set_sel, 1);
                 else if (set_sel == kSetSave) save_settings();
                 else if (set_sel == kSetReset) {
@@ -467,13 +491,13 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 }
             }
         } else if (screen == Screen::input_test) {
-            const Uint8* kb = SDL_GetKeyboardState(nullptr);
-            if (kb[SDL_SCANCODE_ESCAPE]) {
+            const Uint8* kb_raw = SDL_GetKeyboardState(nullptr);
+            if (kb_raw[SDL_SCANCODE_ESCAPE]) {
                 screen = Screen::home;
                 wait_initial_release = true;
             }
             const bool hold_exit = !wait_initial_release &&
-                                   ((pad_bits & (bit(Input::south) | bit(Input::start))) != 0);
+                                   ((pad_bits & (nav.back | nav.save)) != 0);
             if (hold_exit) {
                 if (!test_hold_active) {
                     test_hold_active = true;
@@ -512,22 +536,28 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             else title_txt += "INPUT TEST";
             push_text(verts, pad_x, float(scale) * 5.0f, scale, title_txt, {0.92f, 0.96f, 1.0f, 1.0f});
 
-            // Footer bar.
+            // Footer bar (labels follow active remapped MenuNav bindings).
             const float fy = float(h) - footer_h;
             push_quad(verts, 0.0f, fy, float(w), footer_h, {0.08f, 0.11f, 0.17f, 1.0f});
             push_quad(verts, 0.0f, fy, float(w), float(scale), {0.20f, 0.28f, 0.40f, 1.0f});
+            const std::string c_lbl = short_bind_label(nav.confirm);
+            const std::string b_lbl = short_bind_label(nav.back);
+            const std::string y_lbl = short_bind_label(nav.clear);
+            const std::string s_lbl = short_bind_label(nav.save);
             std::string legend;
             if (!status.empty()) {
                 legend = status;
             } else if (screen == Screen::home) {
-                legend = "A:OPEN  SEL+START:QUIT  IN-GAME:SEL+L1+R1";
+                legend = c_lbl + ":OPEN  SEL+ST:QUIT  REMAP:SEL+L1+R1";
             } else if (screen == Screen::controls) {
-                legend = "A:EDIT  Y:CLEAR  L/R:ADJ  ST:SAVE  B:BACK";
+                legend = c_lbl + ":EDIT " + y_lbl + ":CLR L/R:ADJ " + s_lbl + ":SAVE " + b_lbl + ":BACK";
             } else if (screen == Screen::settings) {
-                legend = "A/L/R:CHANGE   START:SAVE   B:BACK";
+                legend = c_lbl + "/L/R:CHG  " + s_lbl + ":SAVE  " + b_lbl + ":BACK";
             } else {
-                legend = "HOLD B OR START (0.6S) TO GO BACK";
+                legend = "HOLD " + b_lbl + " OR " + s_lbl + " (0.6S) TO GO BACK";
             }
+            const std::size_t max_chars = std::max<std::size_t>(20, std::size_t((float(w) - 2.0f * pad_x) / cw));
+            legend = upper_trunc(legend, max_chars);
             const Color lc = !status.empty() ? Color{1.0f, 0.88f, 0.35f, 1.0f} : Color{0.68f, 0.76f, 0.88f, 1.0f};
             push_text(verts, pad_x, fy + float(scale) * 4.0f, scale, legend, lc);
 

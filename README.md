@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta pre-release (`v0.1.0-beta.2`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper. In-race performance and the newly added Launcher/remap overlay are still undergoing community hardware testing.
+> **Status: Beta pre-release (`v0.1.0-beta.3`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. In-race performance and the Launcher/remap overlay are still undergoing community hardware testing.
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `RMCE01`)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -18,8 +18,8 @@ A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `R
   - **Retro Rewind** (`COMING SOON` placeholder — planned!)
   - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` (`R1=Drift`, `Y=Trick`) presets, toggle `D-Pad as Stick`, adjust stick deadzone & analog trigger modes
   - **Settings** — Frame Rate Cap (`AUTO` / `30 FPS`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), IOS Trace Log, and Launcher on Boot toggle (hold **L1** at boot to re-open)
-  - **Input Test** — live button pills, stick crosshair, and trigger readout (hold **B** or **Start** for 0.6 s to return)
-- **In-game remapper & `controls.cfg`** — hold **`Select + L1 + R1`** (0.8 s) in-game or edit `ports/mkw/controls.cfg` directly.
+  - **Input Test** — live button pills, stick crosshair, and trigger readout (hold mapped **Back** or **Start** for 0.6 s to return)
+- **In-game remapper & `controls.cfg`** — hold **`Select + L1 + R1`** (0.8 s) in-game or edit `ports/mkw/controls.cfg` directly. Saved remaps apply to **both gameplay and the Launcher / Remap menus** (with dynamic on-screen button legends).
 - **`baserom/` workflow** — keep your disc image neatly inside `ports/mkw/baserom/`.
 
 ---

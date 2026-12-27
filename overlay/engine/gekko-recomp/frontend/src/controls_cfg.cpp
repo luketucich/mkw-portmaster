@@ -383,4 +383,66 @@ bool save_controls_config(const std::string& path, const ControlsConfig& cfg, st
     return true;
 }
 
+const char* short_input_label(Input input) {
+    switch (input) {
+    case Input::south: return "B";
+    case Input::east: return "A";
+    case Input::west: return "Y";
+    case Input::north: return "X";
+    case Input::back: return "SEL";
+    case Input::guide: return "MENU";
+    case Input::start: return "ST";
+    case Input::left_stick: return "L3";
+    case Input::right_stick: return "R3";
+    case Input::left_shoulder: return "L1";
+    case Input::right_shoulder: return "R1";
+    case Input::dpad_up: return "UP";
+    case Input::dpad_down: return "DN";
+    case Input::dpad_left: return "LT";
+    case Input::dpad_right: return "RT";
+    case Input::left_trigger: return "L2";
+    case Input::right_trigger: return "R2";
+    }
+    return "?";
+}
+
+std::string short_bind_label(std::uint32_t mask) {
+    std::string out;
+    for (unsigned i = 0; i <= unsigned(Input::right_trigger); ++i) {
+        if ((mask & (1u << i)) == 0) continue;
+        if (!out.empty()) out += "/";
+        out += short_input_label(Input(i));
+    }
+    return out.empty() ? "-" : out;
+}
+
+MenuNav menu_nav_from_config(const ControlsConfig& cfg) {
+    const auto& m = cfg.mapping;
+    constexpr std::uint32_t kAllDpad =
+        bit(Input::dpad_up) | bit(Input::dpad_down) | bit(Input::dpad_left) | bit(Input::dpad_right);
+    auto pick_dir = [&](std::uint32_t mapped, Input fallback) -> std::uint32_t {
+        if (!mapped) return bit(fallback);
+        // If a direction has both D-pad and an extra trick/action button (e.g., Comfort up=dpup,west),
+        // keep only the D-pad bit for menu navigation so the extra button stays usable for Clear/etc.
+        const std::uint32_t dpad_only = mapped & kAllDpad;
+        return dpad_only ? dpad_only : mapped;
+    };
+
+    MenuNav nav;
+    nav.confirm = m.a ? m.a : bit(Input::east);
+    nav.back = m.b ? m.b : bit(Input::south);
+    nav.save = m.start ? m.start : bit(Input::start);
+    nav.up = pick_dir(m.up, Input::dpad_up);
+    nav.down = pick_dir(m.down, Input::dpad_down);
+    nav.left = pick_dir(m.left, Input::dpad_left);
+    nav.right = pick_dir(m.right, Input::dpad_right);
+    const std::uint32_t reserved = nav.confirm | nav.back | nav.save | nav.up | nav.down | nav.left | nav.right;
+    if (m.y && (m.y & ~reserved)) {
+        nav.clear = m.y & ~reserved;
+    } else if (!m.y) {
+        nav.clear = bit(Input::west) & ~reserved;
+    }
+    return nav;
+}
+
 } // namespace gcrt

@@ -1,0 +1,22 @@
+name: RG SP optional receiver
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  receiver:
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build receiver for the BaseOS ABI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-dev
+          bash scripts/receiver.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rgsp-receiver
+          path: dist/receiver/
+          if-no-files-found: error

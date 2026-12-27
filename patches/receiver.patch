@@ -1,0 +1,23 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2008,4 +2008,20 @@
++    // React only inside this receiver, without a network control endpoint.
++    use tokio::signal::unix::{signal, SignalKind};
++    let mut skip = signal(SignalKind::user_defined1()).expect("next track signal");
++    let mut previous = signal(SignalKind::user_defined2()).expect("previous track signal");
++    let mut toggle = signal(SignalKind::hangup()).expect("toggle playback signal");
++    let mut stop = signal(SignalKind::terminate()).expect("stop receiver signal");
+     loop {
+         tokio::select! {
++            Some(()) = skip.recv() => {
++                if let Some(remote) = &spirc { let _ = remote.next(); }
++            },
++            Some(()) = previous.recv() => {
++                if let Some(remote) = &spirc { let _ = remote.prev(); }
++            },
++            Some(()) = toggle.recv() => {
++                if let Some(remote) = &spirc { let _ = remote.play_pause(); }
++            },
++            Some(()) = stop.recv() => break,
+             credentials = async {
+                 match discovery.as_mut() {

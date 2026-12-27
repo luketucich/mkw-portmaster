@@ -51,7 +51,22 @@ public:
 
 inline std::atomic<int> preference{-1}; // Follow playback until the user overrides it.
 inline std::atomic<unsigned> toggles{0};
+// A local datagram is optional. Never stall input or signal the Python receiver.
+inline bool phone_button(int action, const char* path) {
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (std::strlen(path) >= sizeof addr.sun_path) return false;
+    std::strcpy(addr.sun_path, path);
+    const char cmd = action == SIGUSR1 ? 'N' : action == SIGUSR2 ? 'P' : 'T';
+    const int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return false;
+    const bool sent = sendto(fd, &cmd, 1, MSG_DONTWAIT,
+        reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 1;
+    close(fd);
+    return sent;
+}
 inline void transport(int action) {
+    if (std::getenv("RGSP_MIXER") && phone_button(action, "/tmp/rgsp-connect/transport")) return;
     int pid = 0;
     std::ifstream f("/tmp/rgsp-connect/player");
     if (!(f >> pid) || pid <= 1) return;

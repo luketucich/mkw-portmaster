@@ -12,6 +12,19 @@ int main() {
     for (unsigned i=0; i<data.size(); ++i) assert(data[i]==((i<2 || (i>=7&&i<11)) ? 0 : 'x'));
     std::istringstream invalid("109 111\n110 117\n");
     assert(read_regions(invalid).empty());
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::strcpy(addr.sun_path, "transport");
+    assert(!phone_button(SIGUSR1,addr.sun_path));
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    assert(fd >= 0 && !bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof addr));
+    for (auto key : {std::pair{SIGUSR1,'N'},std::pair{SIGUSR2,'P'},std::pair{SIGHUP,'T'}}) {
+        assert(phone_button(key.first,addr.sun_path));
+        char ch;
+        assert(recv(fd,&ch,1,MSG_DONTWAIT)==1 && ch==key.second);
+    }
+    close(fd);
+    unlink(addr.sun_path);
     Chords c;
     Gamepad p;
     p.connected = true;

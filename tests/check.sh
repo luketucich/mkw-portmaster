@@ -9,7 +9,9 @@ c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -I"$engine/starlet/include" \
     tests/pad.cpp "$ui"/{controls_cfg,launcher_cfg}.cpp "$engine/starlet/src/host/pad.cpp" -o "$tmp/pad"
 "$tmp/pad" "$tmp/launcher.cfg"
 c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -Ioverlay/engine/starlet/include -I"$engine/starlet/include" tests/mix.cpp -o "$tmp/mix"
-"$tmp/mix"
+(cd "$tmp" && ./mix)
+c++ -std=c++17 -Wall -Wextra -Werror -Ioverlay/engine/gekko-recomp/runtime/include tests/pacing.cpp -o "$tmp/pacing"
+"$tmp/pacing"
 cp -R rgsp "$tmp/RG SP"
 cd "$tmp/RG SP"
 mkdir -p mkw/baserom
@@ -24,11 +26,11 @@ set -eu
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
 if [[ -f reopened ]]; then
-    [[ -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
+    [[ "$RGSP_ADAPTIVE" == 1 && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
     touch normal
     exit 0
 fi
-[[ "$MKW_DRAW_RATE" == 0 && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+[[ -z "${RGSP_ADAPTIVE-}" && "$MKW_DRAW_RATE" == 0 && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
 if [[ ! -f launched ]]; then
     touch launched
     exit 42

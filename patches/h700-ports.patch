@@ -578,7 +578,27 @@ diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recom
 index 94daa7b..143e044 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-@@ -186,7 +186,21 @@ struct Sink final : sg::CommandSink {
+@@ -1,3 +1,4 @@
+ #include "gcrt/gx_starlet.hpp"
++#include "gcrt/rgsp_pacing.hpp"
+ #include "gcrt/runtime.hpp"
+ #include "gcrt/sampler.hpp"
+@@ -71,8 +72,14 @@
+ struct DrawRate {
+     bool drawing = true;
+     std::uint64_t drawn_at = 0;
++    bool adaptive = false;
++    rgsp::Pacing pacing;
+     void next_frame() {
+         const std::uint64_t now = now_ns();
++        if (adaptive) {
++            set(pacing.next(now), now);
++            return;
++        }
+         set(!drawing && now - drawn_at >= draw_gap_ns / 4 * 3, now);
+     }
+     void set(bool draw, std::uint64_t now) {
+@@ -186,7 +193,21 @@ struct Sink final : sg::CommandSink {
              ++stats.texture_copies;
              // The SDK selects the Z24 pixel format just for depth copies.
              bool depth = (state.bp(0x43) & 7) == 3;
@@ -601,7 +621,7 @@ index 94daa7b..143e044 100644
              static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
              static std::map<std::uint64_t, unsigned> seen;
              if (log_copies) copy_targets[destination] = plan.format;
-@@ -194,6 +208,17 @@ struct Sink final : sg::CommandSink {
+@@ -194,6 +215,17 @@ struct Sink final : sg::CommandSink {
                  log("gx: texture copy to %08x format %u depth %d half %d rect %d,%d %dx%d stride %zu clear %d filter %d,%d,%d\n",
                      destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height, plan.stride,
                      clear, plan.filter[0], plan.filter[1], plan.filter[2]);
@@ -619,7 +639,19 @@ index 94daa7b..143e044 100644
              if (renderer) renderer->texture_copy(plan, destination);
          }
      }
-@@ -261,6 +286,9 @@ struct Backend final : GxBackend {
+@@ -209,6 +241,11 @@
+         sink.renderer = renderer;
+         sink.skip_draws = options.skip_draws;
+         draw_gap_ns = options.draw_rate ? 1000000000ull / options.draw_rate : 0;
++        if (!options.draw_rate && std::getenv("RGSP_ADAPTIVE")) {
++            sink.rate.adaptive = true;
++            draw_gap_ns = 1000000000ull / 60;
++            log("GX: adaptive drawing enabled, target 60 Hz\n");
++        }
+     }
+     // At the first command: frontends make the backend before boot, which tells the console.
+     void start() {
+@@ -261,6 +298,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();

@@ -14,13 +14,13 @@ int main(int argc, char** argv) {
     gcrt::LauncherConfig launcher;
     std::string warning;
     assert(gcrt::load_launcher_config("rgsp/mkw/launcher.cfg", launcher, warning));
-    assert(warning.empty() && launcher.draw_rate == 30 && !launcher.show_launcher && launcher.efb_height == 480);
+    assert(warning.empty() && launcher.draw_rate == 0 && !launcher.show_launcher && launcher.efb_height == 480);
     assert(launcher.render_scale == 50 && !launcher.show_fps && !launcher.copy_sync && !launcher.copy_diag);
     launcher.render_scale = 100;
     assert(gcrt::save_launcher_config(argv[1], launcher, warning));
     gcrt::LauncherConfig restored;
     assert(gcrt::load_launcher_config(argv[1], restored, warning));
-    assert(warning.empty() && restored.render_scale == 100 && restored.draw_rate == 30);
+    assert(warning.empty() && restored.render_scale == 100 && restored.draw_rate == 0);
     assert(gcrt::load_controls_config("rgsp/mkw/controls.cfg", true, cfg, warning));
     assert(warning.empty() && cfg.dpad_as_stick == gcrt::DpadStickMode::on);
     auto sample = [&](unsigned buttons, int l2=0, int r2=0) {

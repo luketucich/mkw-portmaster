@@ -16,7 +16,10 @@ if [ -d "$mali" ]; then export LD_LIBRARY_PATH="$mali${LD_LIBRARY_PATH:+:$LD_LIB
 export ANALOG_STICKS=0 SDL_JOYSTICK_DISABLE_UDEV=1 SDL_VIDEODRIVER=mali
 if [[ -f /tmp/rgsp-60-once ]]; then
   rm -f /tmp/rgsp-60-once
+  unset RGSP_ADAPTIVE
   export MKW_DRAW_RATE=0 MKW_SHOW_FPS=1
+else
+  export RGSP_ADAPTIVE=1
 fi
 if [[ -S /tmp/rgsp-connect/fx ]]; then export RGSP_MIXER=1; else unset RGSP_MIXER; fi
 # The game and Starlet use positional SDL (A=south), regardless of the Ports menu setting.

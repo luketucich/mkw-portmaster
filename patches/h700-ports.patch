@@ -254,6 +254,50 @@ index 29d7e49..a30d22f 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
+diff --git a/engine/starlet/src/host/controllers.cpp b/engine/starlet/src/host/controllers.cpp
+index d586464..e48d4ac 100644
+--- a/engine/starlet/src/host/controllers.cpp
++++ b/engine/starlet/src/host/controllers.cpp
+@@ -85,12 +85,31 @@ struct Controllers::Impl {
+         say("Controller: none of " + std::to_string(count) + " joysticks has an SDL mapping" + joysticks);
+     }
+ 
++    void normalize_retrogame_ab(int index) {
++        const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(index);
++        char* raw = SDL_GameControllerMappingForGUID(guid);
++        if (!raw) return;
++        std::string map(raw);
++        SDL_free(raw);
++        if (map.find(",retrogame_joypad,") == std::string::npos) return;
++        const std::size_t pa = map.find(",a:b1,");
++        const std::size_t pb = map.find(",b:b0,");
++        if (pa == std::string::npos || pb == std::string::npos) return;
++        // Replace both tokens in place (same length: 6 bytes each).
++        map.replace(pa, 6, ",a:b0,");
++        map.replace(pb, 6, ",b:b1,");
++        if (SDL_GameControllerAddMapping(map.c_str()) >= 0) {
++            say("Controller: normalized retrogame_joypad A/B swap to positional (a:b0, b:b1)");
++        }
++    }
++
+     void attach() {
+         const int count = SDL_NumJoysticks();
+         for (int index = 0; index < count; ++index) {
+             unsigned slot = 0;
+             while (slot < slots && open[slot]) ++slot;
+             if (slot == slots) return;
++            normalize_retrogame_ab(index);
+             if (!SDL_IsGameController(index) || is_open(SDL_JoystickGetDeviceInstanceID(index))) continue;
+             SDL_GameController* controller = SDL_GameControllerOpen(index);
+             if (!controller) {
+@@ -133,6 +152,7 @@ Controllers::Controllers(unsigned slots, Log log) : impl_(std::make_unique<Impl>
+     if (slots < 1 || slots > max_slots) throw std::invalid_argument("controllers: 1 to 4 slots");
+     impl_->slots = slots;
+     impl_->log = std::move(log);
++    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+     if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
+         throw std::runtime_error(std::string("SDL game controllers: ") + SDL_GetError());
+ }
 diff --git a/engine/starlet/src/ios/CMakeLists.txt b/engine/starlet/src/ios/CMakeLists.txt
 index b65fac8..6383d87 100644
 --- a/engine/starlet/src/ios/CMakeLists.txt

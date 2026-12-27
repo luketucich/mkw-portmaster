@@ -42,6 +42,9 @@ if [ -f "$GAMEDIR/mkw.env" ]; then
 fi
 
 LOG="$GAMEDIR/log.txt"
+if [ -s "$LOG" ]; then
+  cp -f "$LOG" "$GAMEDIR/log.prev.txt" 2>/dev/null || true
+fi
 : > "$LOG"
 echo "=== Mario Kart Wii (RMCE01) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
 echo "GAMEDIR=$GAMEDIR CFW=${CFW_NAME:-unknown} DEVICE=${DEVICE_NAME:-unknown}" >> "$LOG"
@@ -73,6 +76,7 @@ cleanup() {
     kill "$COMBO_PID" 2>/dev/null || true
   fi
   restore_clocks
+  sync "$LOG" 2>/dev/null || sync 2>/dev/null || true
   if command -v pm_finish >/dev/null 2>&1; then
     pm_finish
   fi

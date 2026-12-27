@@ -255,13 +255,15 @@ index 29d7e49..a30d22f 100644
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..9d6795a 100644
+index 94daa7b..1cf84b0 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-@@ -261,6 +261,7 @@ struct Backend final : GxBackend {
+@@ -261,6 +261,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
++            log("GX stream fatal: %s (chunk of %zu bytes, %llu bytes before)\n", s.message.c_str(), size,
++                static_cast<unsigned long long>(stats.bytes - size));
 +            log_guest_stack("GX stream");
              fatal("GX stream: %s (chunk of %zu bytes, %llu bytes before)", s.message.c_str(), size,
                    static_cast<unsigned long long>(stats.bytes - size));

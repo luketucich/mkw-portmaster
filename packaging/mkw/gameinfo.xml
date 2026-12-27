@@ -2,11 +2,16 @@
 <gameList>
   <game>
     <path>./Mario Kart Wii.sh</path>
-    <name>Mario Kart Wii (USA Experimental)</name>
-    <desc>Experimental native AArch64 port prototype of Mario Kart Wii USA/NTSC-U (RMCE01) built with gekko-recomp + Starlet OpenGL ES 3.1 and WiiCompiled-derived offline IOS services. Requires your own disc.rvz (Zstandard).</desc>
-    <genre>Racing</genre>
-    <developer>Nintendo</developer>
+    <name>Mario Kart Wii</name>
+    <desc>Native AArch64 static recompilation port of Mario Kart Wii (USA / NTSC-U, RMCE01) built with gekko-recomp + Starlet (OpenGL ES 3.1) and offline Wii IOS services. Supply your own legally dumped USA RMCE01 disc converted to Zstandard .rvz in ports/mkw/baserom/.</desc>
+    <image>./mkw/cover.jpg</image>
+    <thumbnail>./mkw/cover.jpg</thumbnail>
+    <releasedate>20080427T000000</releasedate>
+    <developer>Nintendo EAD</developer>
     <publisher>Nintendo</publisher>
+    <genre>Racing</genre>
     <players>1-4</players>
+    <lang>en</lang>
+    <region>us</region>
   </game>
 </gameList>

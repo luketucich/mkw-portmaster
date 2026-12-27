@@ -254,43 +254,193 @@ index 29d7e49..a30d22f 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
+diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
+index 94daa7b..9d6795a 100644
+--- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
++++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
+@@ -261,6 +261,7 @@ struct Backend final : GxBackend {
+                 }
+             }
+             gx_trace_dump();
++            log_guest_stack("GX stream");
+             fatal("GX stream: %s (chunk of %zu bytes, %llu bytes before)", s.message.c_str(), size,
+                   static_cast<unsigned long long>(stats.bytes - size));
+         }
+diff --git a/engine/starlet/src/gx/decoder.cpp b/engine/starlet/src/gx/decoder.cpp
+index 58ae1b8..4e87ff8 100644
+--- a/engine/starlet/src/gx/decoder.cpp
++++ b/engine/starlet/src/gx/decoder.cpp
+@@ -12,6 +12,7 @@
+ #include <stdexcept>
+ 
+ #include <algorithm>
++#include <cstdio>
+ #include <cstring>
+ #include <limits>
+ #if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+@@ -46,15 +47,20 @@ bool supported_cp(std::uint8_t address) {
+            (address >= 0x70 && address <= 0x97 && (address & 15) < 8) ||
+            (address >= 0xa0 && address <= 0xbf);
+ }
++// 0x88 is GX_DRAW_QUADS_2, treated identically to 0x80 (GX_QUADS) by hardware and emitted by nw4r (e.g. MKW).
++inline std::uint8_t canonical_primitive(std::uint8_t opcode) {
++    const auto base = static_cast<std::uint8_t>(opcode & 0xf8u);
++    return base == 0x88u ? 0x80u : base;
++}
+ bool triangles(std::uint8_t opcode) {
+     switch (opcode & 0xf8) {
+-    case 0x80: case 0x90: case 0x98: case 0xa0: return true;
++    case 0x80: case 0x88: case 0x90: case 0x98: case 0xa0: return true;
+     default: return false;
+     }
+ }
+ bool primitive(std::uint8_t opcode) {
+     switch (opcode & 0xf8) {
+-    case 0x80: case 0x90: case 0x98: case 0xa0: case 0xa8: case 0xb0: case 0xb8: return true;
++    case 0x80: case 0x88: case 0x90: case 0x98: case 0xa0: case 0xa8: case 0xb0: case 0xb8: return true;
+     default: return false;
+     }
+ }
+@@ -454,9 +460,9 @@ struct Decoder::ListCache {
+                             rbytes > rem - consumed || consumed + rbytes > d.limits_.max_command_bytes)
+                             break;
+                         if (shape_run_arena.size() == run_first) {
+-                            shape_run_arena.push_back({static_cast<std::uint8_t>(opcode & 0xf8u), vcount, 0});
++                            shape_run_arena.push_back({canonical_primitive(opcode), vcount, 0});
+                         }
+-                        shape_run_arena.push_back({static_cast<std::uint8_t>(next & 0xf8u), count,
++                        shape_run_arena.push_back({canonical_primitive(next), count,
+                                                    static_cast<std::uint32_t>(consumed)});
+                         total += count;
+                         consumed += rbytes;
+@@ -464,7 +470,7 @@ struct Decoder::ListCache {
+                 }
+                 ShapeOp op{};
+                 op.kind = ShapeOp::Kind::draw;
+-                op.opcode = static_cast<std::uint8_t>(opcode & 0xf8u);
++                op.opcode = canonical_primitive(opcode);
+                 op.vat = vat;
+                 op.matrix_bytes = cached.matrix_bytes;
+                 op.vertex_count = vcount;
+@@ -1501,15 +1507,21 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+                     if ((next & 7) != (opcode & 7) || !triangles(next) || !count || total_verts + count > 0xffff ||
+                         bytes > input.size - consumed || consumed + bytes > limits_.max_command_bytes)
+                         break;
+-                    if (runs_.empty()) runs_.push_back({static_cast<std::uint8_t>(opcode & 0xf8), vertex_count, 0});
+-                    runs_.push_back({static_cast<std::uint8_t>(next & 0xf8), count, static_cast<std::uint32_t>(consumed)});
++                    if (runs_.empty()) runs_.push_back({canonical_primitive(opcode), vertex_count, 0});
++                    runs_.push_back({canonical_primitive(next), count, static_cast<std::uint32_t>(consumed)});
+                     total_verts += count;
+                     consumed += bytes;
+                 }
+             }
+         }
+     } else {
+-        fail(Error::unknown_opcode, "unsupported GX opcode");
++        char msg[128];
++        int pos = std::snprintf(msg, sizeof msg, "unsupported GX opcode 0x%02x (depth=%u, next=", opcode, depth);
++        const std::size_t dump = std::min<std::size_t>(input.size, 8);
++        for (std::size_t i = 0; i < dump && pos < int(sizeof msg) - 4; ++i)
++            pos += std::snprintf(msg + pos, sizeof msg - pos, "%s%02x", i ? " " : "", input.data[i]);
++        std::snprintf(msg + pos, sizeof msg - pos, ")");
++        fail(Error::unknown_opcode, msg);
+         return Parse::failed;
+     }
+     if (consumed > limits_.max_command_bytes) {
+@@ -1527,7 +1539,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+     if (depth == 0) {
+         budget.bytes += consumed;
+     }
+-    ++counts_.general[layout ? (opcode & 0xf8) : opcode];
++    ++counts_.general[layout ? canonical_primitive(opcode) : opcode];
+     bool ok = true;
+     if (opcode == 0x08) {
+         const auto address = input.data[1];
+@@ -1562,7 +1574,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+         }
+     } else if (layout) {
+         Draw draw;
+-        draw.primitive = opcode & 0xf8;
++        draw.primitive = canonical_primitive(opcode);
+         draw.vat = opcode & 7;
+         draw.vertex_count = vertex_count;
+         draw.layout = *layout;
 diff --git a/engine/starlet/src/host/controllers.cpp b/engine/starlet/src/host/controllers.cpp
-index d586464..e48d4ac 100644
+index d586464..76d9682 100644
 --- a/engine/starlet/src/host/controllers.cpp
 +++ b/engine/starlet/src/host/controllers.cpp
-@@ -85,12 +85,31 @@ struct Controllers::Impl {
-         say("Controller: none of " + std::to_string(count) + " joysticks has an SDL mapping" + joysticks);
-     }
+@@ -29,11 +29,18 @@ bool bound(SDL_GameController* controller, SDL_GameControllerAxis axis) {
+     return SDL_GameControllerGetBindForAxis(controller, axis).bindType != SDL_CONTROLLER_BINDTYPE_NONE;
+ }
  
-+    void normalize_retrogame_ab(int index) {
-+        const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(index);
-+        char* raw = SDL_GameControllerMappingForGUID(guid);
-+        if (!raw) return;
-+        std::string map(raw);
-+        SDL_free(raw);
-+        if (map.find(",retrogame_joypad,") == std::string::npos) return;
-+        const std::size_t pa = map.find(",a:b1,");
-+        const std::size_t pb = map.find(",b:b0,");
-+        if (pa == std::string::npos || pb == std::string::npos) return;
-+        // Replace both tokens in place (same length: 6 bytes each).
-+        map.replace(pa, 6, ",a:b0,");
-+        map.replace(pb, 6, ",b:b1,");
-+        if (SDL_GameControllerAddMapping(map.c_str()) >= 0) {
-+            say("Controller: normalized retrogame_joypad A/B swap to positional (a:b0, b:b1)");
-+        }
+-Gamepad sample(SDL_GameController* controller) {
++Gamepad sample(SDL_GameController* controller, bool swap_ab) {
+     Gamepad pad;
+     pad.connected = true;
+     for (unsigned i = 0; i <= unsigned(Input::dpad_right); ++i)
+         if (SDL_GameControllerGetButton(controller, SDL_GameControllerButton(face_mapped(i)))) pad.buttons |= bit(Input(i));
++    if (swap_ab) {
++        const std::uint32_t s = pad.buttons & bit(Input::south);
++        const std::uint32_t e = pad.buttons & bit(Input::east);
++        pad.buttons &= ~(bit(Input::south) | bit(Input::east));
++        if (s) pad.buttons |= bit(Input::east);
++        if (e) pad.buttons |= bit(Input::south);
 +    }
+     pad.left_x = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
+     pad.left_y = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
+     pad.right_x = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
+@@ -46,12 +53,21 @@ Gamepad sample(SDL_GameController* controller) {
+     return pad;
+ }
+ 
++bool needs_retrogame_ab_swap(const char* mapping) {
++    if (!mapping) return false;
++    const std::string m(mapping);
++    return m.find(",retrogame_joypad,") != std::string::npos &&
++           m.find(",a:b1,") != std::string::npos &&
++           m.find(",b:b0,") != std::string::npos;
++}
 +
-     void attach() {
-         const int count = SDL_NumJoysticks();
-         for (int index = 0; index < count; ++index) {
-             unsigned slot = 0;
-             while (slot < slots && open[slot]) ++slot;
-             if (slot == slots) return;
-+            normalize_retrogame_ab(index);
-             if (!SDL_IsGameController(index) || is_open(SDL_JoystickGetDeviceInstanceID(index))) continue;
-             SDL_GameController* controller = SDL_GameControllerOpen(index);
-             if (!controller) {
-@@ -133,6 +152,7 @@ Controllers::Controllers(unsigned slots, Log log) : impl_(std::make_unique<Impl>
+ }
+ 
+ struct Controllers::Impl {
+     unsigned slots = 1;
+     Log log;
+     std::array<SDL_GameController*, max_slots> open{};
++    std::array<bool, max_slots> swap_ab{};
+     mutable std::mutex mutex;
+     std::array<Gamepad, max_slots> latest{};
+     // The joystick count last reported without a mapping; -1 once a controller opens.
+@@ -101,7 +117,11 @@ struct Controllers::Impl {
+             open[slot] = controller;
+             char* mapping = SDL_GameControllerMapping(controller);
+             const char* name = SDL_GameControllerName(controller);
++            swap_ab[slot] = needs_retrogame_ab_swap(mapping);
+             say("Controller " + std::to_string(slot + 1) + ": " + (mapping ? mapping : name ? name : "unnamed"));
++            if (swap_ab[slot]) {
++                say("Controller " + std::to_string(slot + 1) + ": applying retrogame_joypad positional A/B swap");
++            }
+             SDL_free(mapping);
+         }
+     }
+@@ -112,6 +132,7 @@ struct Controllers::Impl {
+             if (open[slot] && !SDL_GameControllerGetAttached(open[slot])) {
+                 SDL_GameControllerClose(open[slot]);
+                 open[slot] = nullptr;
++                swap_ab[slot] = false;
+                 say("Controller " + std::to_string(slot + 1) + ": removed");
+             }
+         attach();
+@@ -119,7 +140,7 @@ struct Controllers::Impl {
+         std::array<Gamepad, max_slots> sampled{};
+         for (unsigned slot = 0; slot < slots; ++slot)
+             if (open[slot]) {
+-                sampled[slot] = sample(open[slot]);
++                sampled[slot] = sample(open[slot], swap_ab[slot]);
+                 any = true;
+             }
+         if (any) reported_unmapped = -1;
+@@ -133,6 +154,7 @@ Controllers::Controllers(unsigned slots, Log log) : impl_(std::make_unique<Impl>
      if (slots < 1 || slots > max_slots) throw std::invalid_argument("controllers: 1 to 4 slots");
      impl_->slots = slots;
      impl_->log = std::move(log);

@@ -11,7 +11,7 @@ DIST="${DIST:-$ROOT/dist}"
 H700_COMMIT="17fbc35adef038b93b2e5f7c02e809c15cf0af4d"
 SRC="$WORK/h700-ports"
 SYSROOT="$SRC/build/sysroot"
-BUILD="$SRC/build/mkw"
+BUILD="$SRC/build/mkw-rgsp"
 
 mkdir -p "$WORK" "$DIST"
 
@@ -30,7 +30,9 @@ else
   git -C "$SRC" apply --reverse --check "$ROOT/patches/h700-ports.patch"
 fi
 
+test "$(git -C "$SRC" rev-parse HEAD)" = "$H700_COMMIT"
 cp -r "$ROOT/overlay/"* "$SRC/"
+bash "$ROOT/tests/check.sh" "$SRC"
 
 if [ ! -d "$SYSROOT" ]; then
   (cd "$SRC" && bash engine/sysroot.sh "$SYSROOT")
@@ -42,7 +44,7 @@ GC_LLD="${GC_LLD:-$(command -v ld.lld)}"
 
 cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_TOOLCHAIN_FILE="$SRC/mkw/cmake/aarch64-rk3566.cmake" \
+  -DCMAKE_TOOLCHAIN_FILE="$SRC/engine/gekko-recomp/cmake/aarch64-linux.cmake" \
   -DGC_SYSROOT="$SYSROOT" \
   -DGC_CLANG="$GC_CLANG" \
   -DGC_CLANGXX="$GC_CLANGXX" \
@@ -52,14 +54,20 @@ cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
 
 cmake --build "$BUILD" --target mkw
 
-aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep -q " T hle_OSNotifyLink$"
-aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep -q " T hle_OSNotifyUnlink$"
+aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyLink$"
+aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyUnlink$"
 
-STAGE="$WORK/pkg"
-rm -rf "$STAGE"
-cp -r "$ROOT/packaging" "$STAGE"
-cp "$BUILD/mkw" "$STAGE/mkw/mkw"
-chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw" "$STAGE/mkw/helpers/exit_combo.py"
+STAGE="$(mktemp -d "$WORK/pkg.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/mkw/baserom"
+cp "$ROOT/rgsp/Mario Kart Wii.sh" "$STAGE/"
+cp "$ROOT/rgsp/mkw/"{controls,launcher}.cfg "$STAGE/mkw/"
+cp "$ROOT/packaging/mkw/"{LICENSE,THIRD_PARTY_NOTICES.md,mkw.cfg} "$STAGE/mkw/"
+cp "$ROOT/packaging/mkw/baserom/put-disc-rvz-here.txt" "$STAGE/mkw/baserom/"
+git -C "$ROOT" rev-parse HEAD > "$STAGE/mkw/build.txt"
+aarch64-linux-gnu-strip --strip-unneeded -o "$STAGE/mkw/mkw" "$BUILD/mkw"
+aarch64-linux-gnu-readelf -d "$STAGE/mkw/mkw" | grep NEEDED
+chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw"
 
 OUT="$DIST/mkw.zip"
 rm -f "$OUT"
@@ -67,7 +75,7 @@ python3 - "$STAGE" "$OUT" <<'PY'
 import os, sys, zipfile
 
 pkg, out = sys.argv[1], sys.argv[2]
-execs = {"Mario Kart Wii.sh", "mkw/mkw", "mkw/helpers/exit_combo.py"}
+execs = {"Mario Kart Wii.sh", "mkw/mkw"}
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for root, dirs, files in os.walk(pkg):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
@@ -86,4 +94,4 @@ with zipfile.ZipFile(out, "r") as zf:
 PY
 
 echo "Built $OUT"
-sha256sum "$OUT" "$BUILD/mkw"
+sha256sum "$OUT" "$STAGE/mkw/mkw"

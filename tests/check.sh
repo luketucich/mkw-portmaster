@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+engine="${1:-$PWD/work/h700-ports}/engine"
+ui=overlay/engine/gekko-recomp/frontend/src
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -I"$engine/starlet/include" \
+    tests/pad.cpp "$ui"/{controls_cfg,launcher_cfg}.cpp "$engine/starlet/src/host/pad.cpp" -o "$tmp/pad"
+"$tmp/pad"
+cp -R rgsp "$tmp/RG SP"
+cd "$tmp/RG SP"
+mkdir -p mkw/baserom
+cat >mkw/mkw <<'MOCK'
+#!/bin/bash
+set -eu
+[[ "$ANALOG_STICKS" == 0 && "$SDL_GAMECONTROLLERCONFIG" == *"ANBERNIC-keys,a:b4,b:b3"* ]]
+[[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
+[[ -d "$2" && -d "$3" ]]
+touch launched
+MOCK
+chmod +x mkw/mkw
+! bash "Mario Kart Wii.sh" || exit 1
+grep -q 'Found 0' mkw/log.txt
+printf '%088dRMCP01' 0 >'mkw/baserom/USA Kart.RVZ'
+! bash "Mario Kart Wii.sh" || exit 1
+grep -q 'RMCE01' mkw/log.txt
+printf '%088dRMCE01' 0 >'mkw/baserom/USA Kart.RVZ'
+echo test >mkw/baserom/other.wia
+! bash "Mario Kart Wii.sh" || exit 1
+grep -q 'Found 2' mkw/log.txt
+mv mkw/baserom/other.wia mkw/baserom/._other.wia
+bash "Mario Kart Wii.sh"
+test -f mkw/launched
+echo "Launcher paths, missing/ambiguous image and region checks OK"

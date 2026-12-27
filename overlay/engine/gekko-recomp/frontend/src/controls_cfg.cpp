@@ -130,12 +130,14 @@ void apply_controls_derived(ControlsConfig& cfg) {
     m.main_stick = {starlet::host::StickResponse::Shape::axial, dz, false, 32768.f, false, 100};
     m.c_stick = m.main_stick;
 
-    if (cfg.l_analog == AnalogMode::full) m.trigger_left = {true, true};
+    // RG SP: L2/R2 are digital buttons presented as axes by SDL. Never also
+    // feed those axes to the brake/drift triggers in full (digital) mode.
+    if (cfg.l_analog == AnalogMode::full) m.trigger_left = {false, true};
     else if (cfg.l_analog == AnalogMode::axis) m.trigger_left = {true, false};
     else m.trigger_left = {true, true};
 
     if (cfg.r_analog == AnalogMode::full) {
-        m.trigger_right = {true, true};
+        m.trigger_right = {false, true};
     } else if (cfg.r_analog == AnalogMode::axis) {
         m.trigger_right = {true, false};
     } else {

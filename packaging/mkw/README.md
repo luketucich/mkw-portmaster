@@ -83,3 +83,5 @@ On launch, a fullscreen menu opens before the game boots:
 ## Credits & License
 
 Licensed under **GPL-3.0** (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).
+
+Cover art inspiration: **ZestyRoachArt** — [Mario Kart Wii custom cover on DeviantArt](https://www.deviantart.com/zestyroachart/art/Mario-Kart-Wii-custom-cover-984524776).

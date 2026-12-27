@@ -32,7 +32,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..a977824 100644
+index 29d7e49..fe6fbf9 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,11 @@
@@ -237,7 +237,7 @@ index 29d7e49..a977824 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,8 +833,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +833,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -246,9 +246,15 @@ index 29d7e49..a977824 100644
 +    limits.efb.height = efb_height;
 +    if (queued_tasks) limits.queued_tasks = queued_tasks;
      limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
++    // Reduce pixel work on Mali without changing Wii coordinates or game timing.
++    if (launcher_cfg.half_resolution && limits.direct.shading == sg::DirectShading::fast)
++        limits.render_divisor = 2;
++    log("RG SP: render %dx%d, draw cap %u, GL queue %zu\n",
++        640 / limits.render_divisor, efb_height / limits.render_divisor, draw_rate, limits.queued_tasks);
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
-@@ -797,11 +850,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
+@@ -797,11 +855,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -266,7 +272,7 @@ index 29d7e49..a977824 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +881,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +886,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);

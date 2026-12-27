@@ -77,6 +77,8 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
             if (end != val.c_str()) {
                 out.draw_rate = (v == 30) ? 30 : 0;
             }
+        } else if (key == "half_resolution") {
+            if (!parse_bool(val, out.half_resolution)) warning += "invalid half_resolution";
         } else if (key == "efb_height") {
             char* end = nullptr;
             const long v = std::strtol(val.c_str(), &end, 10);
@@ -121,6 +123,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "show_launcher = %s\n"
                  "# 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS\n"
                  "draw_rate = %d\n"
+                 "half_resolution = %s\n"
                  "# 480 or 456\n"
                  "efb_height = %d\n"
                  "# 0 = auto/default, 1..4\n"
@@ -131,6 +134,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "target = %s\n",
                  cfg.show_launcher ? "on" : "off",
                  (cfg.draw_rate == 30) ? 30 : 0,
+                 cfg.half_resolution ? "on" : "off",
                  (cfg.efb_height <= 456) ? 456 : 480,
                  std::clamp(cfg.queued_tasks, 0, 4),
                  cfg.ios_trace ? "on" : "off",

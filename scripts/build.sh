@@ -42,9 +42,16 @@ GC_CLANG="${GC_CLANG:-$(command -v clang)}"
 GC_CLANGXX="${GC_CLANGXX:-$(command -v clang++)}"
 GC_LLD="${GC_LLD:-$(command -v ld.lld)}"
 
+# Clang 15 on Jammy predates --no-default-config. Keep the pinned A53 flags.
+toolchain="$SRC/engine/gekko-recomp/cmake/aarch64-linux.cmake"
+if ! "$GC_CLANG" --no-default-config -x c -c /dev/null -o /dev/null >/dev/null 2>&1; then
+  sed 's/--no-default-config //g' "$toolchain" > "$WORK/rgsp.cmake"
+  toolchain="$WORK/rgsp.cmake"
+fi
+
 cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_TOOLCHAIN_FILE="$SRC/engine/gekko-recomp/cmake/aarch64-linux.cmake" \
+  -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
   -DGC_SYSROOT="$SYSROOT" \
   -DGC_CLANG="$GC_CLANG" \
   -DGC_CLANGXX="$GC_CLANGXX" \

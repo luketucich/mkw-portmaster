@@ -8,12 +8,19 @@
 using namespace starlet::host;
 namespace gc = starlet::host::pad_button;
 
-int main() {
+int main(int argc, char** argv) {
+    assert(argc == 2);
     gcrt::ControlsConfig cfg;
     gcrt::LauncherConfig launcher;
     std::string warning;
     assert(gcrt::load_launcher_config("rgsp/mkw/launcher.cfg", launcher, warning));
     assert(warning.empty() && launcher.draw_rate == 30 && !launcher.show_launcher && launcher.efb_height == 480);
+    assert(launcher.half_resolution);
+    launcher.half_resolution = false;
+    assert(gcrt::save_launcher_config(argv[1], launcher, warning));
+    gcrt::LauncherConfig restored;
+    assert(gcrt::load_launcher_config(argv[1], restored, warning));
+    assert(warning.empty() && !restored.half_resolution && restored.draw_rate == 30);
     assert(gcrt::load_controls_config("rgsp/mkw/controls.cfg", true, cfg, warning));
     assert(warning.empty() && cfg.dpad_as_stick == gcrt::DpadStickMode::on);
     auto sample = [&](unsigned buttons, int l2=0, int r2=0) {

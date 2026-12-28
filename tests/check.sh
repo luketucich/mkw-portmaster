@@ -12,7 +12,7 @@ c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -Ioverlay/engine/starlet/include -I
 (cd "$tmp" && ./mix)
 c++ -std=c++17 -Wall -Wextra -Werror -Ioverlay/engine/gekko-recomp/runtime/include tests/pacing.cpp -o "$tmp/pacing"
 "$tmp/pacing"
-c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" tests/timing.cpp -o "$tmp/timing"
+c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -Ioverlay/engine/gekko-recomp/runtime/include tests/timing.cpp -o "$tmp/timing"
 "$tmp/timing"
 jpeg_flags=()
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -36,23 +36,25 @@ set -eu
 [[ "$ANALOG_STICKS" == 0 && "$SDL_GAMECONTROLLERCONFIG" == *"ANBERNIC-keys,a:b4,b:b3"* ]]
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
+[[ "$RGSP_PAIRED" == 1 && -z "${RGSP_TEST60-}" && -z "${RGSP_ADAPTIVE-}" && ! -e trial ]]
 if [[ -f sixty ]]; then
-    [[ "$RGSP_AUTO60" == 1 && "$RGSP_TEST60" == 1 && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+    [[ "$RGSP_FAST" == 1 && "$RGSP_AUTO60" == 1 && "$MKW_SHOW_FPS" == 1 ]]
     mv sixty tested
     exit 0
 fi
-[[ -z "${RGSP_TEST60-}" ]]
+[[ -z "${RGSP_AUTO60-}" ]]
 if [[ -f compare ]]; then
-    [[ "$RGSP_PAIRED" == 1 && -z "${RGSP_AUTO60-}" && -z "${RGSP_ADAPTIVE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+    [[ -z "${RGSP_FAST-}" && "$MKW_SHOW_FPS" == 1 ]]
     touch original
     exit 0
 fi
+[[ "$RGSP_FAST" == 1 && -z "${MKW_DRAW_RATE-}" ]]
 if [[ -f reopened ]]; then
-    [[ "$RGSP_PAIRED" == 1 && "$RGSP_AUTO60" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
+    [[ -z "${MKW_SHOW_FPS-}" ]]
     touch normal
     exit 0
 fi
-[[ "$RGSP_PAIRED" == 1 && "$RGSP_AUTO60" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+[[ "$MKW_SHOW_FPS" == 1 ]]
 if [[ ! -f launched ]]; then
     touch launched
     exit 42
@@ -80,7 +82,7 @@ touch mkw/sixty
 echo native60 >mkw/trial
 bash "Mario Kart Wii.sh"
 test -f mkw/tested
-RGSP_TEST60=1 bash "Mario Kart Wii.sh"
+RGSP_TEST60=1 RGSP_AUTO60=1 RGSP_ADAPTIVE=1 bash "Mario Kart Wii.sh"
 touch mkw/compare
 echo original >mkw/trial
 bash "Mario Kart Wii.sh"

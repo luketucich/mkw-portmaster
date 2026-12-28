@@ -1,4 +1,5 @@
 #include "rgsp_refresh.hpp"
+#include "gcrt/rgsp_retrace.hpp"
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
@@ -96,6 +97,35 @@ int main() {
     assert(!Mode::menu_live(menu));
     section = 0x81008000;
     assert(Mode::menu_live(menu));
+
+    rgsp::PairedRetrace retrace;
+    static_assert(rgsp::PairedRetrace::grace_ns < 16683350);
+    std::uint32_t frame = 0xffffffffu;
+    auto eligible = [&]() {
+        return retrace.eligible([&](unsigned a) {
+            if (a == Mode::display + 0x10) return frame;
+            return word(a);
+        }, byte);
+    };
+    assert(!eligible()); // no display
+    pointer = Mode::display;
+    assert(!eligible() && eligible());
+    for (int n=0; n<1800; ++n) {
+        ++frame;  // includes wrap
+        assert(!eligible()); // allow the first field through
+        assert(eligible());  // second may wait for unfinished work
+    }
+    interval = 1;
+    assert(!eligible());
+    interval = 2;
+    assert(!eligible() && eligible());
+    paired = 0;
+    assert(!eligible());
+    paired = 2;
+    table = 0;
+    assert(!eligible());
+    table = 0x8029e3a0;
+    assert(!eligible() && eligible());
 
     rgsp::Refresh refresh;
     std::uint64_t now = 0, drawn = 0;

@@ -14,6 +14,15 @@ c++ -std=c++17 -Wall -Wextra -Werror -Ioverlay/engine/gekko-recomp/runtime/inclu
 "$tmp/pacing"
 c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" tests/timing.cpp -o "$tmp/timing"
 "$tmp/timing"
+jpeg_flags=()
+if [[ "$(uname -s)" == Darwin ]]; then
+    jpeg_root="$(brew --prefix jpeg-turbo)"
+    jpeg_flags=("-I$jpeg_root/include" "-L$jpeg_root/lib")
+fi
+c++ -std=c++17 -Wall -Wextra -Werror -DRGSP_JPEG_TEST -I"$ui" \
+    -isystem "$engine/gekko-recomp/runtime/include" -isystem "$engine/starlet/include" \
+    "${jpeg_flags[@]}" tests/video.cpp -ljpeg -ldl -o "$tmp/video"
+"$tmp/video"
 cp -R rgsp "$tmp/RG SP"
 cd "$tmp/RG SP"
 mkdir -p mkw/baserom
@@ -28,16 +37,16 @@ set -eu
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
 if [[ -f compare ]]; then
-    [[ "$RGSP_ADAPTIVE" == 1 && -z "${RGSP_PAIRED-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+    [[ "$RGSP_PAIRED" == 1 && -z "${RGSP_AUTO60-}" && -z "${RGSP_ADAPTIVE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
     touch original
     exit 0
 fi
 if [[ -f reopened ]]; then
-    [[ "$RGSP_PAIRED" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
+    [[ "$RGSP_PAIRED" == 1 && "$RGSP_AUTO60" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
     touch normal
     exit 0
 fi
-[[ "$RGSP_PAIRED" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+[[ "$RGSP_PAIRED" == 1 && "$RGSP_AUTO60" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
 if [[ ! -f launched ]]; then
     touch launched
     exit 42

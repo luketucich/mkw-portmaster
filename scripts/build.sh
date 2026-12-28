@@ -2,7 +2,7 @@
 # Reproducible cross-compile and PortMaster packaging script for mkw-portmaster.
 # Host requirements: clang, lld, llvm, cmake, ninja-build, git, python3,
 #                    gcc-aarch64-linux-gnu, g++-aarch64-linux-gnu,
-#                    libsdl2-dev, libgles-dev, libegl-dev.
+#                    libsdl2-dev, libgles-dev, libegl-dev, libjpeg-dev.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +26,12 @@ fi
 if [ ! -d "$SYSROOT" ]; then
   (cd "$SRC" && bash engine/sysroot.sh "$SYSROOT")
 fi
+
+# Both Jammy and spruce ship the libjpeg v8 ABI. Only the public
+# headers are needed. The optional runtime loads the handheld's library.
+cp /usr/include/{jpeglib,jmorecfg,jerror}.h "$SYSROOT/usr/include/"
+cp "/usr/include/$(gcc -print-multiarch)/jconfig.h" "$SYSROOT/usr/include/"
+grep -Eq '^#define JPEG_LIB_VERSION[[:space:]]+80' "$SYSROOT/usr/include/jconfig.h"
 
 GC_CLANG="${GC_CLANG:-$(command -v clang)}"
 GC_CLANGXX="${GC_CLANGXX:-$(command -v clang++)}"
@@ -82,6 +88,7 @@ cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
 
 cmake --build "$BUILD" --target mkw
 
+aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T wrap_RgspVideo$"
 aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyLink$"
 aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyUnlink$"
 

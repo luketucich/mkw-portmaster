@@ -1,4 +1,4 @@
-#include "rgsp_timing.hpp"
+#include "rgsp_refresh.hpp"
 #include <initializer_list>
 #include <cassert>
 #include <cstdio>
@@ -52,8 +52,14 @@ int main() {
     assert(tick() && writes == 3 && paired == 2);
     interval = 1;
     assert(tick() && writes == 4 && interval == 2);
+    assert(!mode.tick(word, byte, store, false));
+    assert(interval == 1 && paired == 0 && writes == 6);
+    // Never undo a 30 FPS mode selected by the game itself.
+    interval = paired = 2;
+    assert(tick());
+    assert(!mode.tick(word, byte, store, false) && writes == 6);
     pointer = 0;
-    assert(!tick() && writes == 4);
+    assert(!tick() && writes == 6);
     std::uint32_t race = 0, type = 0, stage = 0;
     auto sample = [&](unsigned a) {
         if (a == 0x809b8f70) return race;
@@ -76,5 +82,63 @@ int main() {
         stage = n;
         assert(!Mode::race_ticks(sample));
     }
+    std::uint32_t manager = 0, section = 0;
+    auto menu = [&](unsigned a) {
+        if (a == 0x809bd508) return manager;
+        assert(a == 0x81118000);
+        return section;
+    };
+    for (auto bad : {0u, 0x80000000u, 0x81118001u, 0x81800000u, 0xffffffffu}) {
+        manager = bad;
+        assert(!Mode::menu_live(menu));
+    }
+    manager = 0x81118000;
+    assert(!Mode::menu_live(menu));
+    section = 0x81008000;
+    assert(Mode::menu_live(menu));
+
+    rgsp::Refresh refresh;
+    std::uint64_t now = 0, drawn = 0;
+    Mode::Race scene{};
+    auto step = [&](unsigned frames, unsigned ticks, bool live=true) {
+        now += 250000000;
+        drawn += frames;
+        scene.ticks += ticks;
+        return refresh.update(now, drawn, scene, live);
+    };
+    for (int n=0; n<32; ++n) assert(!step(2,0,false)); // loading
+    for (int n=0; n<50; ++n) assert(!step(15,0));
+    assert(!step(4,0) && !step(4,0) && !step(15,0));
+    assert(!step(10,0) && !step(10,0) && step(10,0));
+    scene.instance = 0x8111516c;
+    for (int n=0; n<50; ++n) assert(step(8,0));
+    for (int n=0; n<34; ++n) assert(step(7,15));
+    assert(!step(8,15)); // fourth stable sample at or after tick 480
+    for (int n=0; n<100; ++n) assert(!step(15,15));
+    now += 30000000000ull;
+    assert(!step(0,0));
+    assert(!step(13,13) && !step(15,15));
+    assert(step(15,10)); // race clock slows even though frames look healthy
+    for (int n=0; n<500; ++n) assert(step(8,15));
+    scene.ticks = 0;
+    assert(step(8,0));
+    for (int n=0; n<34; ++n) assert(step(7,15));
+    assert(!step(8,15));
+    assert(!step(13,15) && step(13,15));
+    scene = {};
+    assert(!step(15,0));
+
+    struct Limits {
+        int aspect_width = 4, aspect_height = 3;
+        struct {
+            unsigned unready_link_ms = 67;
+            struct { unsigned request_workers = 1; } builder_policy;
+        } direct;
+    } limits;
+    rgsp::tune_display(limits,640,480);
+    assert(limits.aspect_width == 4 && limits.aspect_height == 3);
+    rgsp::tune_display(limits,720,480);
+    assert(480 * limits.aspect_width / limits.aspect_height == 720);
+    assert(limits.direct.unready_link_ms == 0 && limits.direct.builder_policy.request_workers == 2);
     std::puts("Kart timing guards, startup, transitions, steady state and teardown OK");
 }

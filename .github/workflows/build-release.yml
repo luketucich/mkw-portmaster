@@ -27,7 +27,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang-15 lld-15 llvm-15 qemu-user cmake ninja-build git python3 \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-            libsdl2-dev libgles-dev libegl-dev
+            libsdl2-dev libgles-dev libegl-dev libjpeg-dev
 
       - name: Build mkw.zip
         env:

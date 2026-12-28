@@ -10,7 +10,7 @@ Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw
 2. Put one US Mario Kart Wii disc dump (RMCE01, RVZ with Zstandard compression) into `Roms/ports/mkw/baserom/`. The launcher checks the region. First boot compiles the game on the handheld. Leave the lid open.
 3. Open **Ports → Mario Kart Wii**. The game uses its own save system. Wait for any save to finish before exiting. Back up `mkw/saves` before an upgrade. Do not assume closing the lid creates a save state.
 
-On the four-game shelf, **A** starts Kart with paired updates. **X → A** shows a live counter for one launch. **X → R1** temporarily uses the previous timing with the counter for comparison. The launcher consumes the request at startup. The controls inside the game stay the same.
+On the four-game shelf, **A** starts Kart in Auto. **X → A** adds a live counter. **X → R1** requests steady 30 FPS with the counter for one launch. The launcher consumes the request at startup. In-game controls stay the same.
 
 | Input | Default action |
 | --- | --- |
@@ -31,9 +31,13 @@ When a phone audio receiver provides the private local transport socket, the exi
 
 ## Tune and verify
 
-The default uses a 320×240 internal target and a 4:3 picture. The launcher requests the game's own two updates per draw at a target of 30 FPS. This gives the CPU about 33 ms for both updates and one draw. The guest still has to finish that work on time. This mode uses the [NTSC-U timing pair documented by Nick Reynolds](https://wiki.dolphin-emu.org/index.php?title=Mario_Kart_Wii#30_FPS_in_All_Modes) and the [RKSystem frame loop](https://github.com/riidefi/mkw/blob/78572c95c41dbf6cbb7dd251a567e538560ce1d8/src/host_system/RKSystem.cpp). It operates only on the matching retail executable and initialized display in memory. No disc or save edits are required.
+On a 720×480 RG SP the renderer scales the whole 320×240 image to the panel. This stretches the picture 12.5% horizontally and keeps the HUD in view. Other displays keep their existing aspect ratio.
 
-Check the `Timing:` lines during a race. Zero paired fields means the mode did not engage. For the US revision 0 executable, the first word of the display holds flags and the next holds its type. I verified that layout in a headless race. While racing, look for `Race:` lines near 60 updates per second with about 30 pictures per second. They count game updates over wall time, so a pause will lower the reading. Compare 30 seconds of the race timer with a stopwatch after the countdown. Display rate alone cannot confirm game speed. Leave the separate GX frame cap on Auto to avoid dropping additional draws. Hold L1 at launch, open Settings and select **Render Quality → 1x** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
+Auto targets 60 FPS in menus and switches to two game updates per draw if the menu falls behind. It protects the starting grid at 30 FPS, checks for steady race progress and tries 60 once per race. If pictures or game updates fall behind, it returns to 30 for the rest of the race. A busy course can still slow down. The mode uses the [NTSC-U timing pair documented by Nick Reynolds](https://wiki.dolphin-emu.org/index.php?title=Mario_Kart_Wii#30_FPS_in_All_Modes) and the [RKSystem frame loop](https://github.com/riidefi/mkw/blob/78572c95c41dbf6cbb7dd251a567e538560ce1d8/src/host_system/RKSystem.cpp). It operates only on the matching retail executable and initialized display in memory. No disc or save edits are required.
+
+On spruceOS with libjpeg.so.8, the first run builds a separate translation cache for native menu previews. The original decoder handles unsupported frames. Set `RGSP_LEGACY_VIDEO=1` to reuse the original decoder and cache. Background workers build new shaders, so some effects may appear late on a first visit.
+
+Check `Cadence:` for target changes and `Movies so far:` for decoder counts. Look for `Race:` readings near 60 updates per second at either draw rate. They count game updates over wall time, so a pause will lower the reading. Compare 30 seconds of the race timer with a stopwatch after the countdown. Display rate alone cannot confirm game speed. Leave the separate GX frame cap on Auto to avoid dropping additional draws. Hold L1 at launch, open Settings and select **Render Quality → 1x** for 640×480. Change **Frame Rate Cap** separately. Select **Save & Back**. The game still controls simulation timing. The launcher leaves CPU and GPU policy to spruceOS.
 
 The build also produces a separate ARM64 nsmbw executable using the unmodified H700 sources and BaseOS-compatible toolchain. It requires a US revision 2 disc and its own launcher.
 
@@ -43,7 +47,7 @@ Check a fresh license first. If that succeeds, use the same Time Trial course, b
 
 Use the manual [build workflow](https://github.com/luketucich/mkw-portmaster/actions/workflows/build-release.yml) with the release tag **blank** for an artifact only. The workflow uses the Ubuntu 22.04 ARM64 cross libraries to match BaseOS glibc 2.35. It checks control translation, saved settings, launcher paths, ARM64 compilation, runtime symbol versions, and startup under QEMU with stub graphics libraries. The QEMU test stops at the usage message. It has no game or physical display.
 
-The pinned H700 engine lives under `work/h700-ports` after the first build. Run `bash tests/check.sh` for host tests there. Package inputs are allowlisted in `scripts/build.sh`. Never add personal game data or logs to Git.
+The pinned H700 engine lives under `work/h700-ports` after the first build. Run `bash tests/check.sh` for host tests with the libjpeg development headers installed. Package inputs are allowlisted in `scripts/build.sh`. Never add personal game data or logs to Git.
 
 ---
 

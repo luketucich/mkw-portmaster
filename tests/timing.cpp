@@ -110,6 +110,7 @@ int main() {
     for (int n=0; n<50; ++n) assert(!step(15,0));
     assert(!step(4,0) && !step(4,0) && !step(15,0));
     assert(!step(10,0) && !step(10,0) && step(10,0));
+    assert(!step(0,0,false) && !step(15,0)); // new menu can recover
     scene.instance = 0x8111516c;
     for (int n=0; n<50; ++n) assert(step(8,0));
     for (int n=0; n<34; ++n) assert(step(7,15));
@@ -119,12 +120,25 @@ int main() {
     assert(!step(0,0));
     assert(!step(13,13) && !step(15,15));
     assert(step(15,10)); // race clock slows even though frames look healthy
+    for (int n=0; n<31; ++n) assert(step(8,15));
+    assert(!step(8,15));
+    assert(!step(12,12) && step(12,12));
     for (int n=0; n<500; ++n) assert(step(8,15));
     scene.ticks = 0;
     assert(step(8,0));
     for (int n=0; n<34; ++n) assert(step(7,15));
     assert(!step(8,15));
-    assert(!step(13,15) && step(13,15));
+    for (int n=0; n<3; ++n) assert(!step(13,15));
+    assert(step(13,15));
+    for (int n=0; n<32; ++n) assert(step(7,14));
+    for (int n=0; n<31; ++n) assert(step(8,15));
+    assert(!step(8,15));
+    scene.ticks = 0;
+    assert(step(8,0));
+    for (int n=0; n<34; ++n) assert(step(7,15));
+    assert(!step(8,15));
+    assert(step(8,8));
+    for (int n=0; n<100; ++n) assert(step(8,15));
     scene = {};
     assert(!step(15,0));
 

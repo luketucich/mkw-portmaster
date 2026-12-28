@@ -7,8 +7,8 @@ namespace rgsp {
 class Refresh {
     using U64 = std::uint64_t;
     using Race = KartTiming::Race;
-    bool paired = false, tried = false;
-    unsigned pressure = 0, settled = 0;
+    bool paired = false;
+    unsigned attempts = 0, pressure = 0, settled = 0;
     U64 since = 0, frames = 0, previous = 0;
     std::uint32_t race = 0, ticks = 0;
 
@@ -18,8 +18,9 @@ public:
         if (changed) {
             race = r.instance;
             paired = race != 0;
-            tried = false;
+            attempts = 0;
         }
+        if (!race && !menu_live) paired = false;
         // Discard an interval spanning pause, a counter reset or a new scene.
         if (changed || (!race && !menu_live) || !previous || now <= previous || now-previous >= 500000000 ||
             drawn < frames || (r.ticks && !ticks)) {
@@ -42,25 +43,29 @@ public:
         ticks = r.ticks;
 
         if (paired) {
-            // Protect the launch and densely packed first corner. Test 60
-            // only once per race after several consecutive on-time windows.
-            if (!race || tried || ticks < 480) return true;
-            settled = (speed >= 54 && fps >= 26) ? settled+1 : 0;
-            if (settled >= 4) {
-                tried = true;
+            // Let the pack spread out. If we briefly missed the budget,
+            // allow a single retry after eight more seconds at full speed.
+            if (!race || attempts >= 2 || ticks < 480) return true;
+            const bool ready = attempts ? speed >= 57 && fps >= 27 : speed >= 54 && fps >= 26;
+            settled = ready ? settled+1 : 0;
+            if (settled >= (attempts ? 32u : 4u)) {
+                ++attempts;
                 paired = false;
                 pressure = 0;
             }
         } else {
-            // Ignore brief menu loading gaps. In a race, respond to one
-            // bad quarter-second or two marginal windows. Latch the
-            // fallback through the race instead of surging every few seconds.
+            // Treat a bad stall immediately but tolerate small fluctuations.
+            // Check the race clock independently of presentation.
             const double rate = race && speed < fps ? speed : fps;
-            pressure = rate < 56 ? pressure+1 : 0;
-            if (race ? (rate < 50 || pressure >= 2) : pressure >= 3) {
-                paired = true;
-                tried = true;
+            if (race) {
+                pressure = rate >= 56 ? 0 : pressure + (rate < 51 ? 2 : 1);
+                paired = rate < 45 || pressure >= 4;
+                if (rate < 40) attempts = 2; // no repeat of severe slow motion
+            } else {
+                pressure = rate < 56 ? pressure+1 : 0;
+                paired = pressure >= 3;
             }
+            if (paired) settled = 0;
         }
         return paired;
     }

@@ -36,6 +36,12 @@ set -eu
 [[ "$ANALOG_STICKS" == 0 && "$SDL_GAMECONTROLLERCONFIG" == *"ANBERNIC-keys,a:b4,b:b3"* ]]
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
+if [[ -f sixty ]]; then
+    [[ "$RGSP_AUTO60" == 1 && "$RGSP_TEST60" == 1 && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+    mv sixty tested
+    exit 0
+fi
+[[ -z "${RGSP_TEST60-}" ]]
 if [[ -f compare ]]; then
     [[ "$RGSP_PAIRED" == 1 && -z "${RGSP_AUTO60-}" && -z "${RGSP_ADAPTIVE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
     touch original
@@ -70,6 +76,11 @@ bash "Mario Kart Wii.sh"
 test -f mkw/reopened
 bash "Mario Kart Wii.sh"
 test -f mkw/normal
+touch mkw/sixty
+echo native60 >mkw/trial
+bash "Mario Kart Wii.sh"
+test -f mkw/tested
+RGSP_TEST60=1 bash "Mario Kart Wii.sh"
 touch mkw/compare
 echo original >mkw/trial
 bash "Mario Kart Wii.sh"

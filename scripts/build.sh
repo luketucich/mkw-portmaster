@@ -88,7 +88,9 @@ cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
 
 cmake --build "$BUILD" --target mkw
 
-aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T wrap_RgspVideo$"
+for symbol in RgspVideo FastConcat FastCopy FastVec Coherent Bloom; do
+    aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T wrap_${symbol}$"
+done
 aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyLink$"
 aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep " T hle_OSNotifyUnlink$"
 

@@ -14,12 +14,14 @@ if [ -f build.txt ]; then cat build.txt; fi
 mali=/mnt/SDCARD/App/PyUI/dll-mali
 if [ -d "$mali" ]; then export LD_LIBRARY_PATH="$mali${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
 export ANALOG_STICKS=0 SDL_JOYSTICK_DISABLE_UDEV=1 SDL_VIDEODRIVER=mali
-unset RGSP_ADAPTIVE
+unset RGSP_ADAPTIVE RGSP_TEST60
 export RGSP_PAIRED=1 RGSP_AUTO60=1
 if [[ -f /tmp/rgsp-60-once ]]; then
   if grep -qx original /tmp/rgsp-60-once; then
     # The shelf sends "original" for the previous, steady 30 mode.
     unset RGSP_AUTO60
+  elif grep -qx native60 /tmp/rgsp-60-once; then
+    export RGSP_TEST60=1
   fi
   rm -f /tmp/rgsp-60-once
   export MKW_SHOW_FPS=1

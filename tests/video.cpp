@@ -1,4 +1,10 @@
 #include "rgsp_video.hpp"
+#if defined(__aarch64__) || defined(__arm64__)
+#include "rgsp_fast.hpp"
+#include <map>
+#include <cmath>
+#include <random>
+#endif
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -43,11 +49,76 @@ std::vector<unsigned char> preview() {
     return frame;
 }
 
+#if defined(__aarch64__) || defined(__arm64__)
+static void transforms() {
+    std::map<unsigned, std::string_view> wraps;
+    rgsp::install_fast(wraps);
+    assert(wraps.size() == 10 && wraps.at(0x80199cc4) == "FastConcat");
+    gc_ctx c{};
+    std::mt19937 gen(33);
+    auto value = [&]() { return (int(gen()%2001)-1000)/137.f; };
+    auto store = [](unsigned ptr, const float* v, int len) {
+        for (int i=0; i<len; ++i) {
+            std::uint32_t n;
+            std::memcpy(&n, v+i, 4);
+            n = __builtin_bswap32(n);
+            std::memcpy(gcrt::host(ptr+4*i), &n, 4);
+        }
+    };
+    for (unsigned n=0; n<1024; ++n) {
+        float a[12], b[12], ab[12], v[3];
+        std::generate_n(a,12,value);
+        std::generate_n(b,12,value);
+        if (!n) {
+            std::fill_n(a,12,-0.f);
+            std::fill_n(b,12,1.f);
+            a[3] = 0.f;
+        }
+        for (int i=0; i<3; ++i) {
+            auto m = a+4*i;
+            for (int j=0; j<4; ++j) {
+                float t = std::fma(m[1], b[4+j], m[0]*b[j]);
+                t = std::fma(m[2], b[8+j], t);
+                ab[i*4+j] = j<2 ? t : std::fma(m[3], float(j==3), t);
+            }
+            float yz = m[1]*b[1];
+            v[i] = std::fma(m[2], b[2], m[0]*b[0]) + (yz+m[3]);
+        }
+        c.r[3] = base;
+        c.r[4] = base+64;
+        c.r[5] = base+64*(n%3);
+        store(base,a,12);
+        store(base+64,b,12);
+        store(base+192,ab,12);
+        wrap_FastConcat(&c,nullptr);
+        assert(!std::memcmp(gcrt::host(c.r[5]),gcrt::host(base+192),48));
+        store(base,a,12);
+        store(base+64,b,12);
+        store(base+192,v,3);
+        wrap_FastVec(&c,nullptr);
+        assert(!std::memcmp(gcrt::host(c.r[5]),gcrt::host(base+192),12));
+        wrap_FastCopy(&c,nullptr);
+        assert(!std::memcmp(gcrt::host(base),gcrt::host(base+64),48));
+    }
+    c.r[3] = 0x817fffe0;
+    c.r[6] = 0;
+    auto fallback = [](gc_ctx* ctx){ ++ctx->r[6]; };
+    wrap_FastConcat(&c,fallback);
+    wrap_FastVec(&c,fallback);
+    wrap_FastCopy(&c,fallback);
+    assert(c.r[6]==3);
+}
+#endif
+
 int main() {
     using namespace rgsp::movie;
     assert(api().available());
     std::vector<unsigned char> ram(8192, 42);
     gc_mem = reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::uintptr_t>(ram.data())-base);
+#if defined(__aarch64__) || defined(__arm64__)
+    transforms();
+    std::fill(ram.begin(),ram.end(),42);
+#endif
     gc_ctx c{};
     c.r[4] = y;
     c.r[5] = y+256;

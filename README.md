@@ -10,7 +10,7 @@ Experimental fork of [squanto00/mkw-portmaster](https://github.com/squanto00/mkw
 2. Put one US Mario Kart Wii disc dump (RMCE01, RVZ with Zstandard compression) into `Roms/ports/mkw/baserom/`. The launcher checks the region. First boot compiles the game on the handheld. Leave the lid open.
 3. Open **Ports → Mario Kart Wii**. The game uses its own save system. Wait for any save to finish before exiting. Back up `mkw/saves` before an upgrade. Do not assume closing the lid creates a save state.
 
-On the four-game shelf, **A** starts Kart in Auto. **X → A** adds a live counter. **X → R1** requests steady 30 FPS with the counter for one launch. The launcher consumes the request at startup. In-game controls stay the same.
+On the four-game shelf, **A** starts Kart in Auto. **X → A** adds a live counter. **X → L1** tests the native 60 FPS cadence with the counter for one launch. This disables automatic fallback and can cause slow motion. **X → R1** requests steady 30 FPS with the counter for one launch. The launcher consumes the request at startup. In-game controls stay the same.
 
 | Input | Default action |
 | --- | --- |
@@ -33,7 +33,9 @@ When a phone audio receiver provides the private local transport socket, the exi
 
 On a 720×480 RG SP the renderer scales the whole 320×240 image to the panel. This stretches the picture 12.5% horizontally and keeps the HUD in view. Other displays keep their existing aspect ratio.
 
-Auto targets 60 FPS in menus and switches to two game updates per draw if the menu falls behind. It protects the starting grid at 30 FPS, checks for steady race progress and tries 60 once per race. If pictures or game updates fall behind, it returns to 30 for the rest of the race. A busy course can still slow down. The mode uses the [NTSC-U timing pair documented by Nick Reynolds](https://wiki.dolphin-emu.org/index.php?title=Mario_Kart_Wii#30_FPS_in_All_Modes) and the [RKSystem frame loop](https://github.com/riidefi/mkw/blob/78572c95c41dbf6cbb7dd251a567e538560ce1d8/src/host_system/RKSystem.cpp). It operates only on the matching retail executable and initialized display in memory. No disc or save edits are required.
+Auto targets 60 FPS in menus and switches to two game updates per draw if the menu falls behind. It protects the starting grid at 30 FPS, checks for steady race progress and tries 60. If rendering or game updates fall behind, it returns to 30. After a mild slowdown it retries once after at least eight seconds of stable racing. A busy course can still slow down. The mode uses the [NTSC-U timing pair documented by Nick Reynolds](https://wiki.dolphin-emu.org/index.php?title=Mario_Kart_Wii#30_FPS_in_All_Modes) and the [RKSystem frame loop](https://github.com/riidefi/mkw/blob/78572c95c41dbf6cbb7dd251a567e538560ce1d8/src/host_system/RKSystem.cpp). It operates only on the matching retail executable and initialized display in memory. No disc or save edits are required.
+
+Auto and the 60 test use native ARM64 matrix and vector operations, skip redundant guest cache loops, and omit race bloom to reduce texture traffic. Steady 30 retains the original graphics and math path. The first accelerated launch builds a separate translation cache.
 
 On spruceOS with libjpeg.so.8, the first run builds a separate translation cache for native menu previews. The original decoder handles unsupported frames. Set `RGSP_LEGACY_VIDEO=1` to reuse the original decoder and cache. Background workers build new shaders, so some effects may appear late on a first visit.
 

@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
 
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..2a2cdc1 100644
+index 29d7e49..b4b5580 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,16 @@
@@ -49,7 +49,7 @@ index 29d7e49..2a2cdc1 100644
 +#include "ui_draw.hpp"
 +#include "rgsp_now.hpp"
 +#include "rgsp_refresh.hpp"
-+#include "rgsp_video.hpp"
++#include "rgsp_fast.hpp"
 
  #include <SDL.h>
  #include <GLES3/gl31.h>
@@ -349,7 +349,7 @@ index 29d7e49..2a2cdc1 100644
      const std::uint64_t opened = now_ns();
      std::array<std::uint8_t, 0x440> header;
      std::vector<std::uint8_t> dol;
-@@ -625,18 +754,25 @@
+@@ -625,18 +754,30 @@
      char digest[41];
      for (int i = 0; i < 20; ++i) std::snprintf(digest + 2 * i, 3, "%02x", sha1[i]);
      log("%s: disc %s revision %d, executable %s\n", game.title, id.c_str(), header[7], digest);
@@ -362,6 +362,8 @@ index 29d7e49..2a2cdc1 100644
 +    // Separate cache identity for translated video calls. Keep the stock
 +    // cache and its REL modules available for a rollback.
 +    const bool video = paired && rgsp::movie::api().available() && !std::getenv("RGSP_LEGACY_VIDEO");
++    const bool fast = paired && std::getenv("RGSP_AUTO60");
++    if (fast) module_key.insert(module_key.end(), {'S','P',2});
 +    if (video) module_key.insert(module_key.end(), {'T','H','P',1});
 +    log("Movie decoding: %s\n", video ? "native with original fallback" : "original");
      auto key = module_key;
@@ -369,14 +371,17 @@ index 29d7e49..2a2cdc1 100644
          !gcbe::append_file_key(game.symbols ? game.symbols : "", key, error)) return false;
      gcbe::source_sha1(dol, key, sha1);
 -    const std::string path = cache + "/" + id + ".gcbe";
-+    const std::string path = cache + "/" + id + (video ? "-video1.gcbe" : ".gcbe");
++    const char* suffix = fast ? (video ? "-speed2.gcbe" : "-math2.gcbe")
++                              : (video ? "-video1.gcbe" : ".gcbe");
++    const std::string path = cache + "/" + id + suffix;
      const auto translate = [&](std::vector<std::uint8_t>& translated, std::string& failure) {
          gcbe::Request request;
++        if (fast) rgsp::install_fast(request.wraps);
 +        if (video) request.wraps.emplace(0x801b3b0c, "RgspVideo");
          if (!module_files.empty()) {
              try {
                  auto image = starlet::disc::open_disc_image(disc_path);
-@@ -706,6 +842,10 @@
+@@ -706,6 +847,10 @@
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -387,7 +392,7 @@ index 29d7e49..2a2cdc1 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +855,9 @@
+@@ -715,6 +860,9 @@
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -397,7 +402,7 @@ index 29d7e49..2a2cdc1 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +875,7 @@
+@@ -732,6 +880,7 @@
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -405,7 +410,7 @@ index 29d7e49..2a2cdc1 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +886,37 @@
+@@ -742,6 +891,37 @@
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -443,7 +448,7 @@ index 29d7e49..2a2cdc1 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,13 +937,63 @@
+@@ -762,13 +942,63 @@
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -508,7 +513,7 @@ index 29d7e49..2a2cdc1 100644
              log("%s: %s\n", game.title, error.c_str());
              return 1;
          }
-@@ -780,9 +1005,28 @@
+@@ -780,9 +1010,28 @@
      }
 
      sg::GlesLimits limits;
@@ -539,7 +544,7 @@ index 29d7e49..2a2cdc1 100644
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -797,11 +1041,19 @@
+@@ -797,11 +1046,19 @@
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -560,7 +565,7 @@ index 29d7e49..2a2cdc1 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1075,14 @@
+@@ -823,10 +1080,14 @@
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -577,28 +582,29 @@ index 29d7e49..2a2cdc1 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -888,6 +1144,13 @@
+@@ -888,6 +1149,14 @@
      };
      static Stats stats;
      static bool sampling = false;
 +    rgsp::KartTiming timing;
 +    rgsp::Refresh refresh;
 +    const bool automatic = paired && std::getenv("RGSP_AUTO60") && !draw_rate;
++    const bool test60 = automatic && std::getenv("RGSP_TEST60");
 +    bool last_pair = !automatic;
 +    unsigned paired_fields = 0;
 +    std::uint32_t last_ticks = 0;
-+    log("Timing: %s\n", automatic ? "adaptive 60/30" : paired ? "steady 30" : "original");
++    log("Timing: %s\n", test60 ? "60 test" : automatic ? "adaptive 60/30" : paired ? "steady 30" : "original");
      options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx, profile_gl](std::uint32_t xfb,
                                                                                                             std::uint64_t field) {
          if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
-@@ -900,6 +1163,16 @@
+@@ -900,6 +1169,16 @@
          poll_quit();
          pads.update();
          if (game.retrace) game.retrace(field);
 +        if (paired) {
 +            const auto race = rgsp::KartTiming::race_info(read32);
-+            const bool pair = !automatic || refresh.update(now_ns(), gx_stats().drawn_frames, race,
-+                                                            rgsp::KartTiming::menu_live(read32));
++            const bool pair = !automatic || (!test60 && refresh.update(
++                now_ns(), gx_stats().drawn_frames, race, rgsp::KartTiming::menu_live(read32)));
 +            if (pair != last_pair) {
 +                log("Cadence: target %d, race tick %u\n", pair ? 30 : 60, race.ticks);
 +                last_pair = pair;
@@ -608,7 +614,7 @@ index 29d7e49..2a2cdc1 100644
          gx_flush();
          if (!capture.empty() && field % capture_every == 0) {
              char name[64];
-@@ -939,7 +1212,33 @@
+@@ -939,7 +1218,33 @@
              paced_field = field;
          }
          std::uint64_t now = now_ns();

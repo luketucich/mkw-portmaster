@@ -22,14 +22,25 @@ struct KartTiming {
     template<class Load32, class Load8, class Store8>
     bool tick(Load32 word, Load8 byte, Store8 store) {
         if (word(system + 0x4c) != display) return false;
-        const auto table = word(display);
-        if ((table & 3) || table < 0x80244d40 || table >= 0x8029fd00) return false;
+        // In the retail build the flags come first. The AsyncDisplay
+        // vtable is the next word. Both are live before the first draw.
+        if (word(display + 4) != 0x8029e3a0) return false;
         const auto interval = byte(display + 8);
         const auto paired = byte(system + 0x69);
         if ((interval != 1 && interval != 2) || paired > 2) return false;
         if (interval != 2) store(display + 8, 2);
         if (paired != 2) store(system + 0x69, 2);
         return true;
+    }
+    // Read only the matching live Raceinfo during racing. The frame count
+    // advances on calculations, even on updates without a display copy.
+    // Sample alongside the 5 s performance log, never in the render loop.
+    template<class Load32>
+    static std::uint32_t race_ticks(Load32 word) {
+        const auto race = word(0x809b8f70);
+        if ((race & 3) || race < 0x80004000 || race > 0x817fffd4) return 0;
+        if (word(race) != 0x808aeca0 || word(race + 0x28) != 2) return 0;
+        return word(race + 0x20);
     }
 };
 }

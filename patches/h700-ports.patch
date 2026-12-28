@@ -552,17 +552,18 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -888,6 +1132,9 @@
+@@ -888,6 +1132,10 @@
      };
      static Stats stats;
      static bool sampling = false;
 +    rgsp::KartTiming timing;
 +    unsigned paired_fields = 0;
++    std::uint32_t last_ticks = 0;
 +    log("Timing: %s\n", paired ? "requesting two updates per draw" : "original");
      options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx, profile_gl](std::uint32_t xfb,
                                                                                                             std::uint64_t field) {
          if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
-@@ -900,6 +1147,7 @@
+@@ -900,6 +1148,7 @@
          poll_quit();
          pads.update();
          if (game.retrace) game.retrace(field);
@@ -570,7 +571,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
          gx_flush();
          if (!capture.empty() && field % capture_every == 0) {
              char name[64];
-@@ -939,7 +1187,25 @@
+@@ -939,7 +1188,31 @@
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -592,6 +593,12 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 +                    paired_fields, static_cast<unsigned long long>(field - stats.fields),
 +                    read32(rgsp::KartTiming::system + 0x4c));
 +                paired_fields = 0;
++                const auto ticks = rgsp::KartTiming::race_ticks(read32);
++                if (last_ticks && ticks > last_ticks) {
++                    log("Race: %.1f updates/s over %.2f s (including pauses)\n",
++                        (ticks - last_ticks) * 1e9 / (now - stats.wall), (now - stats.wall) / 1e9);
++                }
++                last_ticks = ticks;
 +            }
              if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
                             60.0 / std::max(1u, slowest), late, paced);

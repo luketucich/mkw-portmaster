@@ -35,7 +35,7 @@ index ee3af19..3ba81b6 100644
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
-@@ -6,6 +6,14 @@
+@@ -6,6 +6,15 @@
  #include "gcrt/input.hpp"
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
@@ -47,10 +47,11 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 +#include "remap_ui.hpp"
 +#include "ui_draw.hpp"
 +#include "rgsp_now.hpp"
++#include "rgsp_timing.hpp"
 
  #include <SDL.h>
  #include <GLES3/gl31.h>
-@@ -43,6 +50,7 @@
+@@ -43,6 +52,7 @@
  #include <memory>
  #include <mutex>
  #include <pthread.h>
@@ -58,7 +59,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
  #include <string>
  #include <sys/resource.h>
  #include <sys/stat.h>
-@@ -79,6 +87,44 @@
+@@ -79,6 +89,44 @@
  // Time the guest thread spends decoding and drawing the GX stream.
  // CPU time spent in the GX backend, on whichever thread runs it.
  std::atomic<std::uint64_t> gx_cpu_ns{0};
@@ -103,7 +104,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 
  // The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
  // 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
-@@ -251,6 +297,12 @@
+@@ -251,6 +299,12 @@
      explicit StarletRenderer(sg::GlesRenderer& r, int efb_height) : r_(r), efb_height_(efb_height) {}
      // Development: GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
      std::string efb_dump;
@@ -116,7 +117,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      unsigned copies = 0;
      void draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
          try {
-@@ -262,6 +314,10 @@
+@@ -262,6 +316,10 @@
              const bool fatal_error = r_.failed();
              if (rejected_[e.what()]++ && !strict && !fatal_error) return;
              log("draw failed: %s\n", e.what());
@@ -127,7 +128,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
              log("  xf channels %u: %08x %08x %08x %08x, texgens %u, normal mode %u, matrix %u\n", state.xf(0x1009),
                  state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
                  unsigned(d.layout.normal.mode), state.matrix_index(0));
-@@ -280,6 +336,14 @@
+@@ -280,6 +338,14 @@
              if (strict || fatal_error) throw;
          }
      }
@@ -142,7 +143,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
          if (!efb_dump.empty() && ++copies % 120 == 0) {
              char name[64];
-@@ -287,12 +351,77 @@
+@@ -287,12 +353,77 @@
              write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
              log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
          }
@@ -224,14 +225,18 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      }
      std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
      int snapshot_efb() override { return r_.snapshot_efb(); }
-@@ -385,4 +515,6 @@
+@@ -383,8 +514,10 @@
+ // latency bounded when the game runs ahead.
+ struct Audio {
      starlet::host::AudioOutput output;
 +    rgsp::Effects effects;
      bool reported = false;
      void push(const std::int16_t* samples, std::size_t frames, unsigned rate) {
 +        if (effects.push(samples, frames, rate)) return;
          if (!output.is_open() || output.sample_rate() != rate) {
-@@ -405,31 +534,11 @@
+             output.close();
+             output.open_push(rate);
+@@ -405,31 +538,11 @@
      std::uint64_t start = now_ns();
 
      Controls controls = Controls::standard;
@@ -267,7 +272,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +571,43 @@
+@@ -462,15 +575,43 @@
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -314,7 +319,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -487,19 +623,6 @@
+@@ -487,19 +628,6 @@
              }
          }
          if (!captured) read_keyboard(sampled[0]);
@@ -334,7 +339,24 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      }
      template <class Pad> static void read_pad(const Pad& pad, PadState& p) {
          p.buttons = pad.buttons;
-@@ -706,6 +829,10 @@
+@@ -604,7 +732,7 @@
+ // The game's code from the player's disc: cache/<ID>.gcbe while it was made from this
+ // disc's executable by this translator, otherwise translated now with a progress bar.
+ bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
+-                        const std::string& cache, Program& program, std::string& error) {
++                        const std::string& cache, Program& program, bool& paired, std::string& error) {
+     const std::uint64_t opened = now_ns();
+     std::array<std::uint8_t, 0x440> header;
+     std::vector<std::uint8_t> dol;
+@@ -625,6 +753,7 @@
+     char digest[41];
+     for (int i = 0; i < 20; ++i) std::snprintf(digest + 2 * i, 3, "%02x", sha1[i]);
+     log("%s: disc %s revision %d, executable %s\n", game.title, id.c_str(), header[7], digest);
++    paired = std::getenv("RGSP_PAIRED") && rgsp::KartTiming::supports(id, header[7], digest);
+     if (game.dol_sha1 && std::strcmp(game.dol_sha1, digest) != 0) {
+         error = std::string("this disc is not the one the port is made for, ") + game.disc_name;
+         return false;
+@@ -706,6 +835,10 @@
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -345,7 +367,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +842,9 @@
+@@ -715,6 +848,9 @@
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -355,7 +377,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +862,7 @@
+@@ -732,6 +868,7 @@
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -363,7 +385,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +873,37 @@
+@@ -742,6 +879,37 @@
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -401,7 +423,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +924,55 @@
+@@ -762,13 +930,63 @@
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -457,7 +479,16 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +991,23 @@
++    bool paired = false;
+ #ifdef GCRT_WITH_GCBE
+     if (!program.functions) {
+         std::string error;
+-        if (!translated_program(display.window, game, disc, cache, program, error)) {
++        if (!translated_program(display.window, game, disc, cache, program, paired, error)) {
+             log("%s: %s\n", game.title, error.c_str());
+             return 1;
+         }
+@@ -780,9 +998,23 @@
      }
 
      sg::GlesLimits limits;
@@ -483,7 +514,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -797,11 +1022,19 @@
+@@ -797,11 +1029,19 @@
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -504,7 +535,7 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1055,14 @@
+@@ -823,10 +1063,14 @@
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -521,7 +552,25 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1175,18 @@
+@@ -888,6 +1132,9 @@
+     };
+     static Stats stats;
+     static bool sampling = false;
++    rgsp::KartTiming timing;
++    unsigned paired_fields = 0;
++    log("Timing: %s\n", paired ? "requesting two updates per draw" : "original");
+     options.retrace = [&, seconds, capture, capture_every, profile, profile_from, profile_gx, profile_gl](std::uint32_t xfb,
+                                                                                                            std::uint64_t field) {
+         if (profile && !sampling && now_ns() - stats.start >= static_cast<std::uint64_t>(profile_from * 1e9)) {
+@@ -900,6 +1147,7 @@
+         poll_quit();
+         pads.update();
+         if (game.retrace) game.retrace(field);
++        if (paired && timing.tick(read32, read8, write8)) ++paired_fields;
+         gx_flush();
+         if (!capture.empty() && field % capture_every == 0) {
+             char name[64];
+@@ -939,7 +1187,25 @@
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -538,8 +587,15 @@ diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp
 +            hud_drawn = s.drawn_frames;
 +        }
          if (now - stats.wall >= 5000000000ull) {
++            if (paired) {
++                log("Timing: paired mode active on %u/%llu fields, display %08x\n",
++                    paired_fields, static_cast<unsigned long long>(field - stats.fields),
++                    read32(rgsp::KartTiming::system + 0x4c));
++                paired_fields = 0;
++            }
              if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
                             60.0 / std::max(1u, slowest), late, paced);
+             slowest = late = paced = 0;
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx.cpp

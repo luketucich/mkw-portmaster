@@ -12,6 +12,8 @@ c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" -Ioverlay/engine/starlet/include -I
 (cd "$tmp" && ./mix)
 c++ -std=c++17 -Wall -Wextra -Werror -Ioverlay/engine/gekko-recomp/runtime/include tests/pacing.cpp -o "$tmp/pacing"
 "$tmp/pacing"
+c++ -std=c++17 -Wall -Wextra -Werror -I"$ui" tests/timing.cpp -o "$tmp/timing"
+"$tmp/timing"
 cp -R rgsp "$tmp/RG SP"
 cd "$tmp/RG SP"
 mkdir -p mkw/baserom
@@ -25,12 +27,17 @@ set -eu
 [[ "$ANALOG_STICKS" == 0 && "$SDL_GAMECONTROLLERCONFIG" == *"ANBERNIC-keys,a:b4,b:b3"* ]]
 [[ "$1" == "$PWD/baserom/USA Kart.RVZ" && "$2" == "$PWD/saves" && "$3" == "$PWD/cache" ]]
 [[ -d "$2" && -d "$3" ]]
+if [[ -f compare ]]; then
+    [[ "$RGSP_ADAPTIVE" == 1 && -z "${RGSP_PAIRED-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+    touch original
+    exit 0
+fi
 if [[ -f reopened ]]; then
-    [[ "$RGSP_ADAPTIVE" == 1 && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
+    [[ "$RGSP_PAIRED" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && -z "${MKW_SHOW_FPS-}" ]]
     touch normal
     exit 0
 fi
-[[ "$RGSP_ADAPTIVE" == 1 && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
+[[ "$RGSP_PAIRED" == 1 && -z "${RGSP_ADAPTIVE-}" && -z "${MKW_DRAW_RATE-}" && "$MKW_SHOW_FPS" == 1 && ! -e trial ]]
 if [[ ! -f launched ]]; then
     touch launched
     exit 42
@@ -54,4 +61,8 @@ bash "Mario Kart Wii.sh"
 test -f mkw/reopened
 bash "Mario Kart Wii.sh"
 test -f mkw/normal
+touch mkw/compare
+echo original >mkw/trial
+bash "Mario Kart Wii.sh"
+test -f mkw/original
 echo "Launcher paths, missing/ambiguous image and region checks OK"

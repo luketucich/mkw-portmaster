@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdlib>
 
+constexpr unsigned base = 0x80004000, src = base+4, y = base+4096;
 std::uint8_t* gc_mem;
 std::uint32_t gc_io_read32(std::uint32_t) { std::abort(); }
 
@@ -45,7 +46,6 @@ std::vector<unsigned char> preview() {
 int main() {
     using namespace rgsp::movie;
     assert(api().available());
-    constexpr unsigned base = 0x80004000, src = base+4, y = base+4096;
     std::vector<unsigned char> ram(8192, 42);
     gc_mem = reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::uintptr_t>(ram.data())-base);
     gc_ctx c{};
